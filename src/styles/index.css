@@ -43,6 +43,12 @@ body {
   touch-action: none;
 }
 
+/* Buttons react to taps straight away and never double-tap-zoom. */
+button,
+a {
+  touch-action: manipulation;
+}
+
 /* Text fields still need selecting and the browser's own touch handling. */
 input,
 textarea {
@@ -81,23 +87,232 @@ textarea {
   font-family: "Cormorant Garamond", ui-serif, Georgia, serif;
 }
 
-@keyframes damage-flash {
+/* Carved capitals for titles and the menus (self-hosted: the CSP allows only our own fonts). */
+.font-display {
+  font-family: "Cinzel", "Cormorant Garamond", ui-serif, Georgia, serif;
+}
+
+/*
+ * The game's medieval dress, for the HUD and every window: dark oak plate bound in gilt with a stud at each corner; pointed bars like a
+ * blade in a gilt frame, notched in tenths; worn gold marks. All plain gradients: no blur or filter to pay for on a phone.
+ */
+@layer components {
+  .med-studs {
+    background-image:
+      radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px), radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px),
+      radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px), radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px);
+    background-size: 8px 8px;
+    background-repeat: no-repeat;
+    background-position:
+      2px 2px,
+      calc(100% - 2px) 2px,
+      2px calc(100% - 2px),
+      calc(100% - 2px) calc(100% - 2px);
+  }
+  .med-plate,
+  .med-slot {
+    border: 1px solid #9a7734;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.8),
+      0 3px 10px rgba(0, 0, 0, 0.55),
+      inset 0 0 0 2px rgba(0, 0, 0, 0.55),
+      inset 0 0 0 3px rgba(214, 174, 96, 0.2);
+    background-color: rgba(30, 20, 12, 0.95);
+  }
+  .med-plate {
+    background-image:
+      radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px), radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px),
+      radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px), radial-gradient(circle at 50% 50%, #f1d58c 0 1.2px, #6d4c1a 1.5px 2.3px, transparent 2.7px),
+      repeating-linear-gradient(91deg, rgba(255, 222, 170, 0.02) 0 2px, rgba(0, 0, 0, 0.04) 2px 6px), linear-gradient(180deg, rgba(74, 50, 28, 0.75), rgba(24, 15, 9, 0.55));
+    background-size:
+      8px 8px,
+      8px 8px,
+      8px 8px,
+      8px 8px,
+      auto,
+      auto;
+    background-repeat: no-repeat, no-repeat, no-repeat, no-repeat, repeat, no-repeat;
+    background-position:
+      2px 2px,
+      calc(100% - 2px) 2px,
+      2px calc(100% - 2px),
+      calc(100% - 2px) calc(100% - 2px),
+      0 0,
+      0 0;
+  }
+  .med-slot {
+    background-image: radial-gradient(circle at 50% 42%, rgba(92, 66, 38, 0.55), rgba(16, 11, 7, 0.4) 72%);
+  }
+  .med-slot-on {
+    border-color: #f1d58c;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.8),
+      0 0 10px rgba(233, 190, 96, 0.45),
+      inset 0 0 0 2px rgba(0, 0, 0, 0.5),
+      inset 0 0 0 3px rgba(241, 213, 140, 0.55);
+  }
+  /* A count or key on a slot's corner: a little tag of the same plate. */
+  .med-tag {
+    border: 1px solid #9a7734;
+    background: linear-gradient(180deg, #33261a, #15100a);
+    color: #f6e3b0;
+  }
+  /* A bar's gilt frame, pointed at both ends, and the dark groove inside it. */
+  .med-bar {
+    padding: 1.5px;
+    background: linear-gradient(180deg, #f1d58c 0%, #8c6524 42%, #dcb762 58%, #6a4a18 100%);
+    clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 6px 100%, 0 50%);
+  }
+  .med-bar-heal {
+    background: linear-gradient(180deg, #bbf7d0 0%, #15803d 50%, #86efac 100%);
+  }
+  .med-bar-track {
+    position: relative;
+    height: 100%;
+    width: 100%;
+    overflow: hidden;
+    background: linear-gradient(180deg, #080504, #2b2015);
+    clip-path: polygon(5px 0, calc(100% - 5px) 0, 100% 50%, calc(100% - 5px) 100%, 5px 100%, 0 50%);
+  }
+  .med-bar-track::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      repeating-linear-gradient(90deg, transparent 0 calc(10% - 1px), rgba(0, 0, 0, 0.5) calc(10% - 1px) 10%),
+      linear-gradient(180deg, rgba(255, 236, 200, 0.26) 0, rgba(255, 236, 200, 0) 45%, rgba(0, 0, 0, 0.32) 100%);
+  }
+  /* A window's frame: as a plate, more solid, a second line of gilt inside. */
+  .med-panel {
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.85),
+      0 12px 40px rgba(0, 0, 0, 0.65),
+      inset 0 0 0 3px rgba(0, 0, 0, 0.55),
+      inset 0 0 0 4px rgba(214, 174, 96, 0.3);
+    background-color: rgba(23, 16, 10, 0.95);
+  }
+  /* The weapon wheel's ring: gilt iron, its rim notched like an old astrolabe's. */
+  .med-wheel-ring {
+    border: 2px solid #9a7734;
+    box-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.85),
+      0 0 40px rgba(0, 0, 0, 0.6),
+      inset 0 0 0 1px rgba(0, 0, 0, 0.85),
+      inset 0 0 70px rgba(70, 48, 22, 0.55);
+  }
+  .med-wheel-ring::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    border-radius: 50%;
+    background: repeating-conic-gradient(rgba(233, 200, 119, 0.65) 0 1deg, transparent 1deg 15deg);
+    -webkit-mask: radial-gradient(closest-side, transparent calc(100% - 9px), #000 calc(100% - 9px));
+    mask: radial-gradient(closest-side, transparent calc(100% - 9px), #000 calc(100% - 9px));
+  }
+  /* A colour emoji brought into the gold (a trophy, a hand). */
+  .med-mark {
+    filter: sepia(1) saturate(1.5) brightness(0.95);
+  }
+}
+
+/* The main menu's title: old gold, catching the light. */
+.menu-title {
+  background: linear-gradient(180deg, #fff3c4 0%, #f5c76a 38%, #c98a2b 70%, #8a5a1c 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.55)) drop-shadow(0 0 22px rgba(245, 180, 70, 0.35));
+}
+
+/* The main menu's painting drifts like a slow camera move: easing in and across over 40 s, then back. Only a transform — the GPU does it, nothing redraws. */
+.menu-drift {
+  transform-origin: 60% 45%;
+  will-change: transform;
+  animation: menu-drift 40s ease-in-out infinite alternate;
+}
+@keyframes menu-drift {
+  from {
+    transform: scale(1.06) translate3d(-1.2%, 0.6%, 0);
+  }
+  to {
+    transform: scale(1.16) translate3d(1.8%, -1%, 0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-drift {
+    animation: none;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes menu-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* An XP line: slides in from the left, holds, fades. */
+@keyframes xp-line {
   0% {
-    opacity: 0.9;
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  12% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  75% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
   }
 }
 
-@keyframes hitmarker-flash {
+@keyframes boss-banner {
   0% {
+    opacity: 0;
+    transform: scale(1.25);
+  }
+  12% {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1.3);
+    transform: scale(1);
+  }
+  80% {
+    opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes damage-flash {
+  0% {
+    opacity: 1;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes hit-flash {
+  0% {
+    opacity: 1;
+    transform: scale(1.35);
+  }
+  60% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
   }
 }
 
@@ -149,6 +364,17 @@ textarea {
   }
 }
 
+/* The tap-to-interact button on touch screens (components/hud/InteractionPrompt.tsx). */
+@keyframes prompt-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 22px rgba(251, 191, 36, 0.75);
+  }
+}
+
 /* The "turn your device" phone tipping sideways (components/overlays/RotateDevice.tsx). */
 @keyframes rotate-hint {
   0%,
@@ -164,18 +390,81 @@ textarea {
   }
 }
 
-/* The main menu's backdrop glow. */
-@keyframes menu-breathe {
-  0%,
-  100% {
-    opacity: 0.6;
+/* Mission passed (components/overlays/MissionPassed.tsx). */
+@keyframes round-clear {
+  0% {
+    opacity: 0;
+    transform: scale(1.5);
+    filter: blur(6px);
   }
-  50% {
+  12% {
     opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1.03);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+@keyframes round-clear-flash {
+  0% {
+    opacity: 0;
+  }
+  14% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes round-clear-line {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+@keyframes round-done {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
   }
 }
 
-/* Mission passed (components/overlays/MissionPassed.tsx). */
+@keyframes summary-dim {
+  0% {
+    background-color: rgba(0, 0, 0, 0);
+  }
+}
+
+@keyframes summary-roll {
+  0% {
+    opacity: 0;
+    transform: translateY(40px) scaleY(0.6);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 @keyframes mission-fade {
   0% {
     opacity: 0;
@@ -201,3 +490,394 @@ textarea {
     filter: blur(0);
   }
 }
+
+/* A chest's loot: pops up, then a soft shine sweeps across it (LootReveal). */
+@keyframes loot-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0) scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes loot-shine {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  100% {
+    transform: translateX(220%) skewX(-20deg);
+  }
+}
+
+/* Levelling up (LevelUpPop): the number slams in, holds, and lifts away; rays turn behind it; a soft flash at the screen's edges. */
+@keyframes level-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  14% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  24% {
+    transform: scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.05) translateY(-18px);
+  }
+}
+@keyframes level-rays {
+  0% {
+    opacity: 0;
+    transform: scale(0.3) rotate(0deg);
+  }
+  18% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.5) rotate(70deg);
+  }
+}
+@keyframes level-flash {
+  0% {
+    opacity: 0.55;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A weapon unlocked (UnlockReveal): a padlock settles, its shackle springs open, it falls away into a soft light, the weapon rises. */
+@keyframes unlock-veil {
+  0% {
+    background: rgba(0, 0, 0, 0);
+    opacity: 1;
+  }
+  8% {
+    background: rgba(0, 0, 0, 0.22);
+  }
+  86% {
+    background: rgba(0, 0, 0, 0.22);
+    opacity: 1;
+  }
+  100% {
+    background: rgba(0, 0, 0, 0);
+    opacity: 0;
+  }
+}
+@keyframes unlock-lock {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.85);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  43% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(16px) scale(0.92);
+  }
+}
+@keyframes unlock-shackle {
+  0%,
+  18% {
+    transform: translateY(0) rotate(0);
+  }
+  27% {
+    transform: translateY(-9px) rotate(28deg);
+  }
+  100% {
+    transform: translateY(-9px) rotate(28deg);
+  }
+}
+@keyframes unlock-glow {
+  0%,
+  26% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  38% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  85% {
+    opacity: 0.55;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.1);
+  }
+}
+@keyframes unlock-card {
+  0%,
+  34% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  47% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  88% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-4px) scale(1);
+  }
+}
+
+/* Gold picked up (CoinToast): the "+12" pops in, rises and fades. */
+@keyframes coin-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.7);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1.12);
+  }
+  22% {
+    transform: translateY(-4px) scale(1);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-46px) scale(1);
+  }
+}
+
+/* A Coffeeshop rest's card: settles in, stays, fades (see RestToast). */
+@keyframes rest-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  12% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+/* A character's introduction (CharacterIntro): the band slashes in, the name after it. */
+@keyframes intro-band {
+  0% {
+    transform: translateX(-105%) skewY(-2deg);
+  }
+  100% {
+    transform: translateX(0) skewY(-2deg);
+  }
+}
+@keyframes intro-name {
+  0%,
+  35% {
+    opacity: 0;
+    transform: translateX(-60px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* Which swing he's on (SwingChain): the new diamond kicks; the row fades as the chain ends. */
+@keyframes swing-chain-kick {
+  0% {
+    transform: rotate(45deg) scale(1.5);
+  }
+  100% {
+    transform: rotate(45deg) scale(1);
+  }
+}
+@keyframes swing-chain-out {
+  to {
+    opacity: 0;
+    transform: translateX(-50%) scale(1.15);
+  }
+}
+
+/* The hit combo (ComboCounter): the number kicks on each hit, the bar runs down, the whole fades when the chain breaks. */
+@keyframes combo-kick {
+  0% {
+    transform: scale(1.28) skewX(-6deg);
+  }
+  100% {
+    transform: scale(1) skewX(0);
+  }
+}
+@keyframes combo-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+@keyframes combo-out {
+  0%,
+  45% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+/* A Zombies run's gold: each change pops up beside it and drifts away. */
+@keyframes gold-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  20% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+/* The friends hub slides in from the right. */
+@keyframes hub-in {
+  from {
+    opacity: 0;
+    transform: translateX(40px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+/* A heal: the health bar glows green, the healed part fades back to red, the screen's edge pulses green. */
+@keyframes heal-glow {
+  0% {
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0);
+  }
+  25% {
+    box-shadow: 0 0 14px 3px rgba(74, 222, 128, 0.85);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0);
+  }
+}
+@keyframes heal-fade {
+  0%,
+  45% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes heal-vignette {
+  0% {
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Which way a blow came from (HitIndicators): in at once, then fading out. */
+@keyframes hit-arc {
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* A place's name as it's entered: high on the screen, in the HUD's carved gilt, rising slowly into view and slowly away. */
+.place-banner {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  z-index: 15;
+  padding: 0 42px 10px;
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 18px rgba(0, 0, 0, 0.75);
+  background: radial-gradient(ellipse at center, rgba(16, 10, 5, 0.62), rgba(16, 10, 5, 0) 72%);
+  animation: place-banner 4.6s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+.place-banner-rule {
+  height: 1px;
+  margin: 8px auto 0;
+  background: linear-gradient(to right, transparent, #c79f4e, transparent);
+  animation: place-banner-rule 4.6s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes place-banner {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+    letter-spacing: 0.04em;
+  }
+  18%,
+  76% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+    letter-spacing: normal;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+@keyframes place-banner-rule {
+  0% {
+    width: 0;
+  }
+  30%,
+  100% {
+    width: 100%;
+  }
+}
+

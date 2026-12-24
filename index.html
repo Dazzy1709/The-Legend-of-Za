@@ -16,6 +16,8 @@
     <meta name="apple-mobile-web-app-title" content="Legend of Za" />
     <title>The Legend of Za</title>
     <link rel="preload" as="image" href="/assets/ui/loading.webp" />
+    <!-- The texture decoder (KTX2) comes from Babylon's CDN: connect early, while the page is still loading. -->
+    <link rel="preconnect" href="https://cdn.babylonjs.com" crossorigin />
     <style>
       /* Shown until the game's code has downloaded and React replaces it (see LoadingScreen for the in-game one). */
       .boot-splash { position: fixed; inset: 0; overflow: hidden; background: #0c0a09; }

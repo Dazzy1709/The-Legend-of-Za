@@ -5,9 +5,11 @@
 // photographed texture is available, as an alternative to the fully
 // procedural canvas textures in TextureFactory.ts.
 //
-// Expected folder layout on disk (matches how these are typically
-// downloaded, e.g. from Poly Haven):
-//   public/textures/<name>/textures/<name>_diff_<res>.jpg
+// The maps are named by their source files, but what loads is the
+// GPU-compressed .ktx2 made from each (see textureSetFile and
+// scripts/compress-textures.mjs — run `npm run textures` after adding or
+// changing a set). Source layout, as downloaded e.g. from Poly Haven:
+//   assets-src/textures/<name>/textures/<name>_diff_<res>.jpg
 //   public/textures/<name>/textures/<name>_nor_gl_<res>.png   (or .exr)
 //   public/textures/<name>/textures/<name>_rough_<res>.jpg    (or .png/.exr)
 //   public/textures/<name>/<name>_<res>.mtlx                 (not used —
@@ -32,7 +34,7 @@
 // this loader expects.
 
 import { PBRMaterial, Scene, Texture } from "@babylonjs/core";
-import { textureSetFolder } from "../../content/assetPaths";
+import { textureSetFile } from "../../content/assetPaths";
 
 export interface PbrTextureSetOptions {
   /** Folder name under public/assets/textures/, e.g. "asphalt" for assets/textures/asphalt/textures/*. */
@@ -49,26 +51,50 @@ export interface PbrTextureSetOptions {
 }
 
 /** Builds a real PBRMaterial from a downloaded diffuse/normal/roughness texture trio. */
+/** Where a material's colour map goes when it's (re)loaded, if not into its own slot (see TriplanarAlbedo). */
+export const albedoTargets = new WeakMap<PBRMaterial, (tex: Texture | null) => void>();
+
 export function createPbrTextureSetMaterial(scene: Scene, opts: PbrTextureSetOptions): PBRMaterial {
-  const baseUrl = textureSetFolder(opts.name);
   const uScale = opts.uScale ?? 8;
   const vScale = opts.vScale ?? 8;
+  const mat = new PBRMaterial(`pbr-${opts.name}`, scene);
 
-  const albedo = new Texture(baseUrl + opts.diffuseFile, scene);
-  const normal = opts.normalFile ? new Texture(baseUrl + opts.normalFile, scene) : null;
-  const roughness = opts.roughnessFile ? new Texture(baseUrl + opts.roughnessFile, scene) : null;
-
-  for (const tex of [albedo, normal, roughness]) {
-    if (!tex) continue;
+  /**
+   * One map into its slot. A map that fails to load (on a phone, the first run's KTX2 transcoder not ready yet, or memory tight) is
+   * tried again a moment later, twice; failing that, the slot's emptied — the surface plain but drawn. (A material waiting on a map
+   * that never arrives isn't drawn at all: the ground went see-through.)
+   */
+  const load = (file: string, assign: (tex: Texture | null) => void, tries = 0, level = 1) => {
+    // (A retry goes into its slot only once it's in: meanwhile the surface is drawn plain — a slot waiting on a map isn't drawn at all.)
+    const retry = tries > 0;
+    const tex: Texture = new Texture(textureSetFile(opts.name, file), scene, undefined, undefined, undefined, retry ? () => assign(tex) : undefined, () => {
+      const was = tex.level; // (a normal map's strength, set by whoever made the material)
+      if (!retry) assign(null); // (the surface drawn plain while it's tried again)
+      setTimeout(
+        () => {
+          tex.dispose();
+          if (tries < TEXTURE_RETRIES) load(file, assign, tries + 1, was);
+        },
+        RETRY_DELAYS_MS[Math.min(tries, RETRY_DELAYS_MS.length - 1)],
+      );
+    });
+    tex.level = level;
     tex.wrapU = Texture.WRAP_ADDRESSMODE;
     tex.wrapV = Texture.WRAP_ADDRESSMODE;
     tex.uScale = uScale;
     tex.vScale = vScale;
-  }
+    // Ground and walls are mostly seen at a slant: higher anisotropic filtering keeps them sharp into the distance (cheap with compressed textures).
+    tex.anisotropicFilteringLevel = 8;
+    if (!retry) assign(tex);
+  };
 
-  const mat = new PBRMaterial(`pbr-${opts.name}`, scene);
-  mat.albedoTexture = albedo;
-  if (normal) mat.bumpTexture = normal;
+  // (Through albedoTargets: a material whose colour map's been taken over — laid on from three sides — gets the retried one there.)
+  load(opts.diffuseFile, (t) => {
+    const to = albedoTargets.get(mat);
+    if (to) to(t);
+    else mat.albedoTexture = t;
+  });
+  if (opts.normalFile) load(opts.normalFile, (t) => (mat.bumpTexture = t));
 
   // A dedicated (not glTF-style packed ORM) roughness texture: route it
   // through the metallic/roughness texture slot, reading roughness from
@@ -78,8 +104,8 @@ export function createPbrTextureSetMaterial(scene: Scene, opts: PbrTextureSetOpt
   // stays a plain scalar (reading from the texture's blue channel
   // defaults to off, confirmed directly), so this can't accidentally make
   // a non-metal surface like asphalt or grass reflective.
-  if (roughness) {
-    mat.metallicTexture = roughness;
+  if (opts.roughnessFile) {
+    load(opts.roughnessFile, (t) => (mat.metallicTexture = t));
     mat.useRoughnessFromMetallicTextureGreen = true;
   }
   mat.metallic = 0;
@@ -87,3 +113,11 @@ export function createPbrTextureSetMaterial(scene: Scene, opts: PbrTextureSetOpt
 
   return mat;
 }
+
+/**
+ * How many more times a map that failed to load is tried, and how long after each failure. Generous: on a phone's very first start
+ * (nothing cached, the texture decoder itself still arriving) the ground's maps failed — and after two quick tries they were given
+ * up on for good, the land outside the city drawn without its texture all game. Now they're tried for about a minute and a half.
+ */
+const TEXTURE_RETRIES = 9;
+const RETRY_DELAYS_MS = [1200, 2400, 4000, 6000, 8000, 10_000, 15_000, 20_000, 25_000];

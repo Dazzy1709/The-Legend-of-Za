@@ -44,19 +44,44 @@ const POP_IN = 0.18;
 const FADE_OUT = 0.3;
 /** Bubbles further than this from the camera aren't shown. */
 const MAX_VISIBLE_DISTANCE = 55;
+/** The most bubbles up at once. */
+const MAX_BUBBLES = 5;
 const FONT = `bold ${FONT_PX}px "Comic Sans MS", "Chalkboard SE", "Comic Neue", "Marker Felt", sans-serif`;
 
 export class SpeechBubbles {
   private bubbles = new Map<string, Bubble>();
   private glow: GlowLayer | null;
 
-  constructor(private scene: Scene, private getCamera: () => Camera | null) {
+  constructor(
+    private scene: Scene,
+    private getCamera: () => Camera | null,
+  ) {
     this.glow = scene.getGlowLayerByName("cityGlow");
   }
 
   /** `speakerId` says `text`, in a bubble whose tail sits `heightAbove` over `anchor()`. */
   say(speakerId: string, anchor: () => Vector3, text: string, options: SayOptions = {}) {
     this.stop(speakerId);
+    // Only so many at once, the nearest — a crowd all shouting made a texture each, every moment, and nobody could read them anyway.
+    const camera = this.getCamera();
+    if (camera) {
+      const from = camera.globalPosition;
+      const dist = Vector3.Distance(anchor(), from);
+      if (dist > MAX_VISIBLE_DISTANCE) return;
+      if (this.bubbles.size >= MAX_BUBBLES) {
+        let farthest: string | null = null;
+        let farthestDist = -1;
+        for (const [id, b] of this.bubbles) {
+          const d = Vector3.Distance(b.anchor(), from);
+          if (d > farthestDist) {
+            farthestDist = d;
+            farthest = id;
+          }
+        }
+        if (!farthest || farthestDist <= dist) return;
+        this.stop(farthest);
+      }
+    }
     const lines = wrap(text, MAX_LINE_CHARS);
     const height = PADDING_Y * 2 + lines.length * LINE_HEIGHT + TAIL_HEIGHT + OUTLINE * 2;
     const texture = new DynamicTexture(`speech-${speakerId}`, { width: TEXTURE_WIDTH, height }, this.scene, true);

@@ -19,6 +19,12 @@
 //   walk through the entire city, using the sidewalks/streets" means in
 //   practice: real grid-following travel, not a wider wander radius.
 //
+// - "road": each member walks a given route (a road between the towns, a
+//   town's street or ring street) — on its right-hand side, so people
+//   going opposite ways pass each other — turning round at the end (or
+//   going round again, on a loop) after a rest. No building checks: a
+//   route is open ground by construction.
+//
 // - Conversations (an independent `enableConversations` option, only
 //   meaningful for "wander" groups): when a member's wander pause
 //   starts, it has a chance to find another currently-paused member of
@@ -43,35 +49,85 @@
 // how many NPCs exist, since NPCs that happen to share a last name
 // literally share the same sprite cell.
 
-import { Ray, Scene, ShadowGenerator, Sprite, SpriteManager, Vector3 } from "@babylonjs/core";
+import { Scene, ShadowGenerator, Sprite, SpriteManager, Vector3 } from "@babylonjs/core";
 import { QUALITY, scaledCount } from "../core/Quality";
-import { CELL_SIZE, CITY_SPAN, RING_ROAD_RADIUS } from "../world/CityBuilder";
-import { type CharacterSkinId, SkeletalCharacter } from "./SkeletalCharacter";
-import { sampleTerrainHeight } from "../world/TerrainBuilder";
+import { RING_ROAD_RADIUS } from "../world/CityBuilder";
+import { nearestKushtarStreet } from "../../content/cities/kushtar/plan";
+import { type CharacterSkinId, type NinjaAnimation, SkeletalCharacter } from "./SkeletalCharacter";
+import { beginCharacterLoad, CHARACTER_UNLOAD_SECONDS, disposeCharacterLater, endCharacterLoad } from "./characterBudget";
+import { sampleGroundHeight } from "../world/TerrainBuilder";
 import { createNameLabelAtlas } from "../world/TextureFactory";
+import { rayBlocked, steerStep } from "../core/ColliderIndex";
 
-export type CrowdMode = "wander" | "streetWalk";
+export type CrowdMode = "wander" | "streetWalk" | "road";
+
+/** Extra options: a "road" group's route (and whether it's a closed loop), and "open" — no buildings anywhere near (out in the country), so wander targets skip the building check. */
+export interface CrowdOptions {
+  route?: { x: number; z: number }[];
+  loop?: boolean;
+  open?: boolean;
+  /** At least this many, whatever the quality setting (a group meant to stand chatting needs two). */
+  minCount?: number;
+  /** Round things in the way (a hamlet's well): nobody stops inside one or walks through it. */
+  keepOut?: { x: number; z: number; radius: number }[];
+  /** "road" mode: how far right of the route's line a walker keeps (ROAD_SIDE_OFFSET by default — 0 to walk its middle, on a narrow bridge). */
+  sideOffset?: number;
+  /** Where people may be at all (Hashenza's walks and bridges, not its canals or houses): nobody starts, stops or walks anywhere else. */
+  walkable?: (x: number, z: number) => boolean;
+  /** "wander": the share who stay where they are — standing, or chatting with someone near (STANDER_SHARE by default). */
+  standerShare?: number;
+  /** "wander": the rest keep on the move — a moment's pause between one walk and the next, not a long stand. */
+  steadyWalk?: boolean;
+  /** "wander": spread out over the whole ground, out to its edge, rather than gathered round its middle. */
+  outward?: boolean;
+  /** "wander": places by the houses (in front of their doors, at their corners) — most walks go to one of these, not just anywhere. */
+  spots?: { x: number; z: number }[];
+}
 
 /** Crowd members farther than this from the player are switched off (hidden, not animated) — the city is far bigger than what's visible around you. */
-export const CHARACTER_ACTIVE_RADIUS = 70;
+// (On a phone a good deal nearer: each one near enough is a whole skinned model and its clips in memory — and its screen shows less.)
+export const CHARACTER_ACTIVE_RADIUS = QUALITY.name === "high" ? 70 : 48;
+/** Models start loading a little further out, so they're ready before anyone could see them pop in. */
+export const CHARACTER_LOAD_RADIUS = CHARACTER_ACTIVE_RADIUS + (QUALITY.name === "high" ? 16 : 12);
+/** Further than this past its own ground, a crowd that stays put is put to sleep: nothing of it is held or worked out till the player comes back. */
+const CROWD_SLEEP_BEYOND = 160;
 const WALK_SPEED = 1.4; // units/sec — deliberately slower than the player, for local wander
-// Keyed per-Scene via WeakMap, not a single module-level counter — a
-// bare `let` counter never resets: React StrictMode deliberately
-// mounts a scene, tears it down, then mounts a real one as a dev-mode
-// sanity check, and the old counter kept climbing straight through
-// that instead of restarting — so the surviving scene's own NPCs
-// inherited an already-inflated delay from the discarded first mount,
-// compounding further on every subsequent remount/hot-reload, pushing
-// real character creation later and later. A WeakMap entry per Scene
-// means each new scene genuinely starts its own stagger at 0.
-const crowdSpawnStaggerByScene = new WeakMap<Scene, number>();
-function nextStaggerDelay(scene: Scene): number {
-  const count = crowdSpawnStaggerByScene.get(scene) ?? 0;
-  crowdSpawnStaggerByScene.set(scene, count + 1);
-  return count * 25;
-}
 const STREET_WALK_SPEED = 1.6; // a bit brisker than local wander — these read as actually going somewhere, not idly milling about
+const ROAD_WALK_SPEED = 1.5;
+/**
+ * Each kind of person's walk: its clip, how fast (m/s) its stride carries them at its normal pace (measured off the clip's own hips, so the
+ * feet don't slide), and how brisk they go against the usual cruise. An old man's the slowest; a happy walker's got a spring in it.
+ */
+type WalkStyle = { clip: NinjaAnimation; clipSpeed: number; cruise: number };
+const WALKS: Record<"male" | "female" | "oldman" | "happy", WalkStyle> = {
+  male: { clip: "npcWalkMale", clipSpeed: 1.06, cruise: 0.8 },
+  female: { clip: "npcWalkFemale", clipSpeed: 1.53, cruise: 1 },
+  oldman: { clip: "npcWalkOldman", clipSpeed: 1.02, cruise: 0.62 },
+  happy: { clip: "npcWalkHappy", clipSpeed: 1.52, cruise: 1.02 },
+};
+const FEMALE_SKINS = new Set<CharacterSkinId>(["women", "peasantgirl", "villagerWoman", "rangerWoman"]);
+/** The share of people happy enough to show it, and of the men who've got old (the traveller's always old: his look). */
+const HAPPY_SHARE = 0.18;
+const OLD_SHARE = 0.12;
+
+/** The walk this person has, by their look (`seed` 0..1, fixed per person). */
+function walkFor(skin: CharacterSkinId, seed: number): WalkStyle {
+  if (seed < HAPPY_SHARE) return WALKS.happy;
+  if (skin === "traveller") return WALKS.oldman;
+  if (FEMALE_SKINS.has(skin)) return WALKS.female;
+  return seed < HAPPY_SHARE + OLD_SHARE ? WALKS.oldman : WALKS.male;
+}
+/** A road walker's next stop is this many route points on (routes are sampled every few metres). */
+const ROAD_STEP_POINTS = 6;
+/** How far right of the route's line a road walker keeps. */
+const ROAD_SIDE_OFFSET = 1.3;
+/** At the end of a route: a rest before heading back. */
+const ROAD_END_PAUSE_MIN = 6;
+const ROAD_END_PAUSE_MAX = 16;
 const ARRIVE_THRESHOLD = 0.3;
+/** How quickly a walker gets up to pace, and slows into a stop (per second). */
+const WALK_EASE_IN = 3;
+const WALK_EASE_OUT = 5;
 const MAX_PATH_ATTEMPTS = 5; // how many candidate wander/streetWalk targets to try before giving up and staying put this cycle, rather than accepting one that cuts through a building
 const PAUSE_MIN = 1.5;
 const PAUSE_MAX = 4.5;
@@ -82,34 +138,30 @@ const STREET_PAUSE_MAX = 2.2;
 const TURN_EASE_RATE = 6; // how fast the character eases its facing toward the movement direction
 const MIN_SCALE = 0.85; // some size variety since every crowd member is now the same model/mesh
 /**
- * Weighted NPC skin distribution — men/women split an even 65% (32.5%
- * each, since "men and women 65%" wasn't broken down further), wizard
- * 15%, warriorFemale 10%, seller 5%. These sum to 95, not 100 (as given)
- * — pickNpcSkin normalizes against their actual total rather than
- * assuming they sum to exactly 100, so the relative proportions still
- * come out right regardless. "ninja" is deliberately never in this
- * list — that model is reserved for the player character only.
+ * The crowd's looks (each look loads its own model and every clip retargeted onto it — kept to these few, for the phone's memory and
+ * load): the user's own NPC man and women, and the townsfolk dressed from the Quaternius packs — peasants, rangers, a farmhand and a
+ * traveller. "ninja" is never in it — that model is the player's.
  */
-// men/women/warriorFemale/warriorMale/wizard/seller — each confirmed to
-// actually exist, one folder per skin under public/assets/characters/<skin>/,
-// matching every other character in this project.
-// The original probabilities, restored exactly as first set ("the
-// probabilities I mentioned way back in the chat") rather than the
-// rescaled-to-fit-100 version watcher's addition produced — watcher is
-// now gone entirely (replaced by warriorMale, per request), and
-// warriorMale is given the same weight as warriorFemale for symmetry
-// between the two.
-const NPC_SKIN_WEIGHTS: { skin: CharacterSkinId; weight: number }[] = [
-  { skin: "men", weight: 32.5 },
-  { skin: "women", weight: 32.5 },
-  { skin: "wizard", weight: 15 },
-  { skin: "warriorFemale", weight: 10 },
-  { skin: "warriorMale", weight: 10 },
-  { skin: "seller", weight: 5 },
+const ALL_NPC_SKINS: { skin: CharacterSkinId; weight: number }[] = [
+  { skin: "men", weight: 22 },
+  { skin: "peasantgirl", weight: 16 },
+  { skin: "women", weight: 6 },
+  { skin: "villagerMan", weight: 12 },
+  { skin: "villagerWoman", weight: 12 },
+  { skin: "farmhand", weight: 9 },
+  { skin: "traveller", weight: 9 },
+  { skin: "rangerMan", weight: 7 },
+  { skin: "rangerWoman", weight: 7 },
 ];
+/**
+ * A phone's crowd: six looks, not nine (four until 2026-12-22, when the keyframes were packed small — see packedKeys). Every look holds every clip retargeted onto its own skeleton (a few hundred thousand
+ * keyframes each) — nine of them ran an iPhone 11 out of memory at the end of the load.
+ */
+const PHONE_NPC_SKINS = new Set<CharacterSkinId>(["men", "peasantgirl", "villagerMan", "villagerWoman", "farmhand", "traveller"]);
+const NPC_SKIN_WEIGHTS = QUALITY.name === "high" ? ALL_NPC_SKINS : ALL_NPC_SKINS.filter((e) => PHONE_NPC_SKINS.has(e.skin));
 const NPC_SKIN_TOTAL_WEIGHT = NPC_SKIN_WEIGHTS.reduce((sum, entry) => sum + entry.weight, 0);
 
-function pickNpcSkin(seed01: number): CharacterSkinId {
+export function pickNpcSkin(seed01: number): CharacterSkinId {
   let cursor = seed01 * NPC_SKIN_TOTAL_WEIGHT;
   for (const entry of NPC_SKIN_WEIGHTS) {
     cursor -= entry.weight;
@@ -123,13 +175,6 @@ const NAME_LABEL_HEIGHT = 2.1; // above the NPC's feet
 const NAME_LABEL_CELL_WIDTH = 140;
 const NAME_LABEL_CELL_HEIGHT = 40;
 
-// How far a streetWalk member's path sits offset from the street's own
-// centerline — reads as walking along the sidewalk rather than straight
-// down the middle of the road. Not tied to CityBuilder's own exact
-// sidewalk mesh width on purpose: this is an approximate, procedural
-// walking line, not a physically-collided path, so it only needs to
-// read correctly, not match to the centimeter.
-const STREET_SIDEWALK_OFFSET = 3;
 
 // Conversation tuning. A pause beginning is the only moment a
 // conversation can start (see startPause) — CONVERSATION_CHANCE is
@@ -167,8 +212,7 @@ function typeLabelForSkin(skinId: CharacterSkinId): string {
 // NPCManager's own marker SpriteManager already uses. An inline data URI
 // loads instantly with no network request, unlike an empty string which
 // risks a load error before the real texture replaces it.
-const BLANK_PIXEL =
-  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const BLANK_PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 /**
  * Keyed per-Scene (WeakMap, not a bare module-level singleton) — this is
@@ -196,7 +240,7 @@ function getTypeLabelSpriteManager(scene: Scene): SpriteManager {
     BLANK_PIXEL,
     2000, // generous capacity — shared across every CrowdManager instance in the city
     { width: NAME_LABEL_CELL_WIDTH, height: NAME_LABEL_CELL_HEIGHT },
-    scene
+    scene,
   );
   manager.texture = atlas;
   nameSpriteManagers.set(scene, manager);
@@ -215,12 +259,50 @@ interface CrowdEntry {
   pauseTimer: number;
   facingYaw: number;
   moving: boolean;
+  /** How fast it's walking right now (m/s) — eases up from a standstill and down to one, rather than jumping. */
+  speed: number;
   nameLabel: Sprite;
   /** Set only while actively swapped into a conversation with another entry of the *same* CrowdManager instance — see maybeStartConversation. Non-null overrides normal pause/wander behavior: facing tracks the partner instead of easing toward a movement direction, and the idle animation is replaced with a talking loop. */
   conversationPartner: CrowdEntry | null;
   conversationTimer: number;
-  /** Which of the two talking clips (talking1/talking2) this entry uses when conversing — picked once per entry, deterministically, so a given crowd slot doesn't flicker between the two across separate conversations. */
-  talkingClip: "talking1" | "talking2";
+  /** The model this member loads when the player comes near (see updatePresence). */
+  skinId: CharacterSkinId;
+  /** Their own walk (see WALKS). */
+  walk: WalkStyle;
+  scale: number;
+  index: number;
+  loading: boolean;
+  farSeconds: number;
+  /** The talking clip playing while it converses — it moves on to another of TALKING_CLIPS every few seconds (see clipTimer). */
+  talkingClip: NinjaAnimation;
+  /** Someone who just stands about (never wanders off), shifting between the standing clips (STANDING_CLIPS) — still chats with whoever's near. */
+  stander: boolean;
+  /** The standing clip a stander is in. */
+  idleClip: NinjaAnimation;
+  /** Counts down to the next change of talking or standing clip. */
+  clipTimer: number;
+  /** "road" mode: where along the route it is, and which way it's going (+1/-1). */
+  routeIndex: number;
+  routeDir: number;
+  /** Near enough to the player that its height on the ground matters (far away, a walker's height isn't worked out every step). */
+  nearPlayer: boolean;
+}
+
+/** People chatting go from one of these to another, in no fixed order. */
+const TALKING_CLIPS: NinjaAnimation[] = ["talking1", "talking2", "talking4"];
+/** People just standing about shift between these. */
+const STANDING_CLIPS: NinjaAnimation[] = ["idle2", "idle3"];
+/** About this share of the wanderers just stand about. */
+const STANDER_SHARE = 0.3;
+/** People keep at least this far apart (m) — nobody stops in, or walks through, someone else. */
+const PERSONAL_SPACE = 1.1;
+/** How wide a passer-by's body is (m) — two never stand closer than twice this. */
+const CROWD_BODY_RADIUS = 0.35;
+
+/** Another of `clips` than `current`, at random. */
+function anotherClip(clips: NinjaAnimation[], current: NinjaAnimation): NinjaAnimation {
+  const others = clips.filter((c) => c !== current);
+  return others[Math.floor(Math.random() * others.length)] ?? clips[0];
 }
 
 function seedFor(x: number, z: number): number {
@@ -228,13 +310,12 @@ function seedFor(x: number, z: number): number {
   return s - Math.floor(s);
 }
 
-/** Snaps a world coordinate to the nearest street-grid line. */
-function nearestGridLine(v: number): number {
-  return Math.round(v / CELL_SIZE) * CELL_SIZE;
-}
 
 export class CrowdManager {
   private entries: CrowdEntry[] = [];
+  private shadows?: ShadowGenerator;
+  /** The clips every member loads with its model. */
+  private preload: NinjaAnimation[];
   private instanceTag: string;
   private mode: CrowdMode;
   private enableConversations: boolean;
@@ -255,24 +336,73 @@ export class CrowdManager {
     clearance = 3,
     shadows?: ShadowGenerator,
     mode: CrowdMode = "wander",
-    enableConversations = false
+    enableConversations = false,
+    private options: CrowdOptions = {},
   ) {
-    count = scaledCount(count, QUALITY.crowdScale); // fewer on phones — see Quality.ts
+    this.reach = radius;
+    this.home = { x: center.x, z: center.z };
+    count = Math.max(options.minCount ?? 0, scaledCount(count, QUALITY.crowdScale)); // fewer on phones — see Quality.ts
+    const route = mode === "road" ? options.route : undefined;
     this.instanceTag = `${center.x.toFixed(0)}-${center.z.toFixed(0)}-${mode}`;
     this.mode = mode;
     this.enableConversations = enableConversations && mode === "wander";
     const typeLabelManager = getTypeLabelSpriteManager(scene);
-    const preload: Parameters<typeof SkeletalCharacter.create>[2] = this.enableConversations
-      ? ["idle", "walkForward", "talking1", "talking2", "taunt", "insult"]
-      : ["idle", "walkForward", "taunt", "insult"];
+    this.shadows = shadows;
+    this.preload = this.enableConversations
+      ? ["idle", "walkForward", "talking1", "talking2", "talking4", "idle2", "idle3", "taunt", "insult"]
+      : mode === "wander"
+        ? ["idle", "walkForward", "idle2", "idle3", "taunt", "insult"]
+        : ["idle", "walkForward", "taunt", "insult"];
 
     for (let i = 0; i < count; i++) {
       const seed = seedFor(i * 17.3 + center.x, i * 5.1 + center.z);
       const angle = seed * Math.PI * 2;
-      const dist = clearance + seedFor(i * 3.7 + center.x, i * 11.2 + center.z) * (radius - clearance);
-      const x = center.x + Math.sin(angle) * dist;
-      const z = center.z + Math.cos(angle) * dist;
-      const groundY = sampleTerrainHeight(x, z);
+      const dist = clearance + Math.pow(seedFor(i * 3.7 + center.x, i * 11.2 + center.z), options.outward ? 0.45 : 1) * (radius - clearance); // (outward: out to the edges, not round the middle)
+      // Road walkers start spread out along their route; everyone else round the centre.
+      const routeIndex = route ? Math.floor(((i + seed * 0.5) / count) * (route.length - 1)) : 0;
+      let x = route ? route[routeIndex].x : center.x + Math.sin(angle) * dist;
+      let z = route ? route[routeIndex].z : center.z + Math.cos(angle) * dist;
+      // (A crowd with places by the houses: the town's start at one of them, never in the middle of a block. A village's still spread.)
+      if (options.spots?.length && !route && (mode !== "wander" || !options.outward)) {
+        const at = options.spots[Math.floor(seedFor(i * 7.7 + center.z, i * 2.3 + center.x) * options.spots.length)];
+        x = at.x + (seed - 0.5) * 1.4;
+        z = at.z + (seedFor(i, seed) - 0.5) * 1.4;
+      }
+      // Only somewhere people may be: other spots round the centre in turn, or the centre itself.
+      const walkable = options.walkable;
+      if (walkable && !route && !walkable(x, z)) {
+        let found = false;
+        for (let k = 1; k < 24 && !found; k++) {
+          const a = angle + k * 2.399;
+          const r = clearance + ((k * 0.618) % 1) * (radius - clearance);
+          const tx = center.x + Math.sin(a) * r;
+          const tz = center.z + Math.cos(a) * r;
+          if (walkable(tx, tz)) {
+            x = tx;
+            z = tz;
+            found = true;
+          }
+        }
+        if (!found) {
+          x = center.x;
+          z = center.z;
+        }
+      }
+      // Not on top of someone already placed: round the centre in turn until there's room (or, failing that, where it was).
+      if (!route) {
+        const taken = (px: number, pz: number) => this.entries.some((o) => Math.hypot(o.position.x - px, o.position.z - pz) < PERSONAL_SPACE);
+        for (let k = 1; k < 16 && taken(x, z); k++) {
+          const a = angle + k * 2.399;
+          const r = clearance + ((k * 0.618 + seed) % 1) * (radius - clearance);
+          const tx = center.x + Math.sin(a) * r;
+          const tz = center.z + Math.cos(a) * r;
+          if (!taken(tx, tz) && (!options.walkable || options.walkable(tx, tz))) {
+            x = tx;
+            z = tz;
+          }
+        }
+      }
+      const groundY = sampleGroundHeight(x, z);
       const scaleVariation = MIN_SCALE + seedFor(i * 41.3 + center.x, i * 23.1 + center.z) * (MAX_SCALE - MIN_SCALE);
 
       // Which base model this entry uses — a weighted pick (not the
@@ -316,55 +446,214 @@ export class CrowdManager {
         pauseTimer: seedFor(i * 7.1, i * 2.3) * PAUSE_MAX, // stagger initial pauses so they don't all start moving at once
         facingYaw: seed * Math.PI * 2,
         moving: false,
+        speed: 0,
         nameLabel,
         conversationPartner: null,
         conversationTimer: 0,
-        talkingClip: talkingClipSeed < 0.5 ? "talking1" : "talking2",
+        talkingClip: TALKING_CLIPS[Math.floor(talkingClipSeed * TALKING_CLIPS.length) % TALKING_CLIPS.length],
+        stander: mode === "wander" && seedFor(i * 13.7 + center.x, i * 71.9 + center.z) < (options.standerShare ?? STANDER_SHARE),
+        idleClip: STANDING_CLIPS[i % STANDING_CLIPS.length],
+        clipTimer: seed * 6,
+        skinId,
+        walk: walkFor(skinId, seedFor(i * 41.3 + center.x, i * 7.9 + center.z)),
+        scale: scaleVariation,
+        index: i,
+        loading: false,
+        farSeconds: 0,
+        routeIndex,
+        routeDir: seed < 0.5 ? 1 : -1,
+        nearPlayer: false,
       };
-
-      // Staggered, not fired immediately — every NPC in every crowd
-      // group across the whole city used to call SkeletalCharacter.
-      // create() (a GLB load plus several animation retargets, all
-      // genuinely CPU-heavy) in the same synchronous instant at scene
-      // construction. With dozens of these across all the district
-      // groups plus the plaza, that meant dozens of concurrent loads
-      // and retargets competing for the main thread and network at
-      // once — a real, confirmed cause of "everything takes forever to
-      // load." nextStaggerDelay(scene) (not the local i) spreads this
-      // across every NPC in the whole city, not just this one group's
-      // own handful, and resets cleanly per Scene — see its own
-      // comment for why that per-scene reset actually matters.
-      const staggerDelay = nextStaggerDelay(scene);
-      setTimeout(() => {
-        SkeletalCharacter.create(scene, `crowd-${this.instanceTag}-${i}`, preload, skinId).then((character) => {
-          character.root.scaling.scaleInPlace(scaleVariation);
-          character.position = entry.position.clone();
-          character.setFacing(entry.facingYaw);
-          if (shadows) character.addShadowCasters((m) => shadows.addShadowCaster(m));
-          entry.character = character;
-        }).catch((err) => {
-          // Most commonly: the scene was disposed mid-load (a fast unmount —
-          // React StrictMode's dev-mode double-invoke does this on every
-          // initial mount). entry.character just stays null; the wander
-          // logic already tolerates that.
-          console.warn(`Crowd member ${i} character failed to load:`, err);
-        });
-      }, staggerDelay);
 
       this.entries.push(entry);
     }
   }
 
+  /** Loads a member's model as the player comes near, and frees it after a while out of range (see characterBudget.ts). */
+  private updatePresence(entry: CrowdEntry, inLoadRange: boolean, dt: number) {
+    if (!inLoadRange) {
+      entry.farSeconds += dt;
+      if (entry.character && entry.farSeconds > CHARACTER_UNLOAD_SECONDS) {
+        disposeCharacterLater(this.scene, entry.character);
+        entry.character = null;
+      }
+      return;
+    }
+    entry.farSeconds = 0;
+    if (entry.character || entry.loading || !beginCharacterLoad(this.scene)) return;
+    entry.loading = true;
+    SkeletalCharacter.create(
+      this.scene,
+      `crowd-${this.instanceTag}-${entry.index}`,
+      this.preload.map((clip) => (clip === "walkForward" ? entry.walk.clip : clip)),
+      entry.skinId,
+    )
+      .then((character) => {
+        character.groundFeet = true; // feet on the ground, even on a slope (see SkeletalCharacter.groundFeet)
+        character.root.scaling.scaleInPlace(entry.scale);
+        character.position = entry.position.clone();
+        character.setFacing(entry.facingYaw);
+        if (this.shadows) character.addShadowCasters((m) => this.shadows!.addShadowCaster(m));
+        entry.character = character;
+      })
+      .catch((err) => {
+        // Most commonly: the scene was disposed mid-load. entry.character just stays null; the wander logic already tolerates that.
+        console.warn(`Crowd member ${entry.index} character failed to load:`, err);
+      })
+      .finally(() => {
+        entry.loading = false;
+        endCharacterLoad(this.scene);
+      });
+  }
+
   /** Call once per frame. `playerPos` decides which members are near enough to draw and animate. */
+  /** No name tags over anyone's head (while a cutscene plays). */
+  static labelsHidden = false;
+
+  /** The spot it keeps about. */
+  private home: { x: number; z: number };
+  /** Out of sight (a cutscene stages the place with its own people, or the story has emptied it): nobody drawn, models let go. */
+  private suppressed = false;
+  /** How far its people go from home (m), and whether anything of it's still up (see update). */
+  private reach = 0;
+  private awake = true;
+
+  setSuppressed(suppressed: boolean) {
+    this.suppressed = suppressed;
+  }
+
+  /** Whether this crowd keeps about a spot within `radius` of (x, z). */
+  /** Its people near the player (where they stand, how wide), for the enemies to keep out of (see EnemyManager's separate). */
+  bodiesNear(playerPos: Vector3, range: number, out: { x: number; z: number; r: number }[]) {
+    for (const e of this.entries) {
+      if (Math.abs(e.position.x - playerPos.x) > range || Math.abs(e.position.z - playerPos.z) > range) continue;
+      out.push({ x: e.position.x, z: e.position.z, r: CROWD_BODY_RADIUS });
+    }
+  }
+
+  /** Its people never stand inside one another: any two closer than two bodies' width are eased apart (near the player only). */
+  private separate() {
+    const near = this.entries.filter((e) => e.nearPlayer && !e.conversationPartner);
+    for (let i = 0; i < near.length; i++) {
+      const a = near[i];
+      for (let j = i + 1; j < near.length; j++) {
+        const b = near[j];
+        const dx = b.position.x - a.position.x;
+        const dz = b.position.z - a.position.z;
+        const min = CROWD_BODY_RADIUS * 2;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= min * min) continue;
+        const d = Math.sqrt(d2) || 0.001;
+        const push = (min - d) / 2;
+        const ux = d > 0.001 ? dx / d : 1;
+        const uz = d > 0.001 ? dz / d : 0;
+        for (const [who, sign] of [
+          [a, -1],
+          [b, 1],
+        ] as const) {
+          const next = steerStep(who.position.x, who.position.z, ux * push * sign, uz * push * sign, 0.35, who.position.y);
+          if (next) who.position.set(next.x, sampleGroundHeight(next.x, next.z), next.z);
+        }
+      }
+    }
+  }
+
+  /** The one of its people the player's talking to (they stop, turn to him and talk — see beginChat), and where he is. */
+  private chat: { entry: CrowdEntry; player: Vector3 } | null = null;
+
+  /** What one of its people is doing — for what they talk about. */
+  activityOf(index: number): "walking" | "travelling" | "chatting" | "standing" {
+    const e = this.entries[index];
+    if (!e) return "standing";
+    if (this.mode === "road") return "travelling";
+    if (e.conversationPartner) return "chatting";
+    return e.moving ? "walking" : "standing";
+  }
+
+  /** The nearest of its people within `radius` of (x, z) that can be talked to: which, how far, its look. */
+  nearestTalkable(x: number, z: number, radius: number): { index: number; distance: number; skin: CharacterSkinId; label: string } | null {
+    if (this.suppressed) return null;
+    let best: { index: number; distance: number; skin: CharacterSkinId; label: string } | null = null;
+    this.entries.forEach((e, index) => {
+      if (!e.character) return;
+      const d = Math.hypot(e.position.x - x, e.position.z - z);
+      if (d < radius && (!best || d < best.distance)) best = { index, distance: d, skin: e.skinId, label: typeLabelForSkin(e.skinId) };
+    });
+    return best;
+  }
+
+  /** The spot it keeps about (where its people are — for what they talk about). */
+  get homeSpot(): { x: number; z: number } {
+    return this.home;
+  }
+
+  /** Where one of its people stands. */
+  positionOf(index: number): Vector3 | null {
+    return this.entries[index]?.position ?? null;
+  }
+
+  /** The player's come up to talk to one of its people: they stop where they are (leaving whoever they were chatting with), turn to him and talk. */
+  beginChat(index: number, player: Vector3) {
+    const e = this.entries[index];
+    if (!e) return;
+    if (e.conversationPartner) {
+      e.conversationPartner.conversationPartner = null;
+      e.conversationPartner = null;
+    }
+    e.waypoints = [];
+    e.moving = false;
+    e.speed = 0;
+    void e.character?.loadAnimation("talking1"); // (people walking the roads and streets don't load it with them)
+    this.chat = { entry: e, player };
+  }
+
+  /** Done talking: they go on with what they were doing, after a moment. */
+  endChat() {
+    if (!this.chat) return;
+    this.chat.entry.pauseTimer = 1.2;
+    this.chat = null;
+  }
+
+  isNear(x: number, z: number, radius: number): boolean {
+    return Math.hypot(this.home.x - x, this.home.z - z) < radius;
+  }
+
   update(dt: number, playerPos: Vector3) {
+    if (this.mode !== "road" && Math.hypot(this.home.x - playerPos.x, this.home.z - playerPos.z) > this.reach + CROWD_SLEEP_BEYOND) {
+      if (this.awake) {
+        let any = false;
+        for (const entry of this.entries) {
+          entry.nearPlayer = false;
+          this.updatePresence(entry, false, dt);
+          any ||= !!entry.character || entry.loading;
+        }
+        this.awake = any;
+      }
+      return;
+    }
+    this.awake = true;
+    this.separate();
     for (const entry of this.entries) {
-      const near = Math.abs(entry.position.x - playerPos.x) < CHARACTER_ACTIVE_RADIUS && Math.abs(entry.position.z - playerPos.z) < CHARACTER_ACTIVE_RADIUS;
-      if (entry.conversationPartner) {
+      const near = !this.suppressed && Math.abs(entry.position.x - playerPos.x) < CHARACTER_ACTIVE_RADIUS && Math.abs(entry.position.z - playerPos.z) < CHARACTER_ACTIVE_RADIUS;
+      const wasNear = entry.nearPlayer;
+      entry.nearPlayer = Math.abs(entry.position.x - playerPos.x) < CHARACTER_LOAD_RADIUS * 1.5 && Math.abs(entry.position.z - playerPos.z) < CHARACTER_LOAD_RADIUS * 1.5;
+      if (entry.nearPlayer && !wasNear) entry.position.y = sampleGroundHeight(entry.position.x, entry.position.z); // back on the ground, after walking on far away
+      if (this.chat?.entry === entry) {
+        // Talking to the player: still, turned to him.
+        const dx = this.chat.player.x - entry.position.x;
+        const dz = this.chat.player.z - entry.position.z;
+        let turn = Math.atan2(dx, dz) - entry.facingYaw;
+        turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+        entry.facingYaw += turn * Math.min(1, dt * TURN_EASE_RATE);
+        entry.character?.setFacing(entry.facingYaw);
+      } else if (entry.conversationPartner) {
         this.updateConversation(entry, dt);
       } else if (entry.waypoints.length > 0) {
         this.moveToward(entry, dt);
       } else {
         entry.pauseTimer -= dt;
+        // Far from the player nobody sees a wanderer stroll about — it just waits (picking a spot costs building raycasts). Road walkers keep going.
+        if (entry.pauseTimer <= 0 && !entry.nearPlayer && this.mode !== "road") entry.pauseTimer = PAUSE_MAX;
         if (entry.pauseTimer <= 0) {
           if (this.enableConversations && Math.random() < CONVERSATION_CHANCE) {
             this.tryStartConversation(entry);
@@ -372,7 +661,9 @@ export class CrowdManager {
           // tryStartConversation may have consumed this pause into a
           // conversation instead (conversationPartner now set) — only
           // hand it a fresh trip if it didn't.
-          if (!entry.conversationPartner) {
+          if (!entry.conversationPartner && entry.stander) {
+            entry.pauseTimer = PAUSE_MIN + Math.random() * (PAUSE_MAX - PAUSE_MIN); // stays put — chatting if someone's near, otherwise just standing
+          } else if (!entry.conversationPartner) {
             // A random taunt/insult, in place of immediately walking
             // off — per request, "for every npc," not just enemies.
             // Extends this same pause (rather than picking waypoints
@@ -381,7 +672,7 @@ export class CrowdManager {
             // through this same check again; picking waypoints wins
             // if the roll fails or the character isn't loaded yet.
             const tauntRoll = Math.random();
-            if (tauntRoll < TAUNT_CHANCE && entry.character) {
+            if (tauntRoll < TAUNT_CHANCE && entry.character && this.mode !== "road") {
               entry.character.play(tauntRoll < TAUNT_CHANCE / 2 ? "taunt" : "insult", false);
               entry.pauseTimer = TAUNT_DURATION_ESTIMATE;
             } else {
@@ -400,16 +691,39 @@ export class CrowdManager {
             }
           }
         }
-        entry.moving = false;
+        if (entry.waypoints.length === 0) entry.moving = false; // a road walker picking its next stop keeps walking, without a frame of standing still
       }
 
-      // Far away: keep walking their routes (cheap), but don't draw or animate them.
+      // Far away: keep walking their routes (cheap), but don't draw or animate them — or, after a while, keep their model at all.
+      const inLoadRange = !this.suppressed && Math.abs(entry.position.x - playerPos.x) < CHARACTER_LOAD_RADIUS && Math.abs(entry.position.z - playerPos.z) < CHARACTER_LOAD_RADIUS;
+      this.updatePresence(entry, inLoadRange, dt);
       entry.character?.setActive(near);
-      entry.nameLabel.isVisible = near;
+      entry.nameLabel.isVisible = near && !CrowdManager.labelsHidden;
       if (entry.character && near) {
         entry.character.position = entry.position;
         entry.character.update(dt);
-        entry.character.play(entry.conversationPartner ? entry.talkingClip : entry.moving ? "walkForward" : "idle");
+        // Talking: from one talking clip to another every few seconds; standing about: by turns through the standing clips.
+        entry.clipTimer -= dt;
+        if (this.chat?.entry === entry) {
+          // Talking to the player: standing still, the one talking clip — or just standing till it's loaded (a walker hasn't it yet).
+          entry.character.play(entry.character.clipLength("talking1") > 0 ? "talking1" : "idle");
+        } else if (entry.conversationPartner) {
+          if (entry.clipTimer <= 0) {
+            entry.talkingClip = anotherClip(TALKING_CLIPS, entry.talkingClip);
+            entry.clipTimer = 4 + Math.random() * 4;
+          }
+          entry.character.play(entry.talkingClip);
+        } else if (entry.moving) {
+          entry.character.play(entry.walk.clip);
+        } else if (entry.stander) {
+          if (entry.clipTimer <= 0) {
+            entry.idleClip = anotherClip(STANDING_CLIPS, entry.idleClip);
+            entry.clipTimer = 6 + Math.random() * 7;
+          }
+          entry.character.play(entry.idleClip);
+        } else {
+          entry.character.play("idle");
+        }
       }
 
       entry.nameLabel.position.x = entry.position.x;
@@ -436,17 +750,100 @@ export class CrowdManager {
    * than eventually walking through a wall anyway.
    */
   private pickWaypoints(entry: CrowdEntry): { x: number; z: number }[] {
+    if (this.mode === "road") return this.pickRoadStop(entry);
     for (let attempt = 0; attempt < MAX_PATH_ATTEMPTS; attempt++) {
       const candidate = this.mode === "streetWalk" ? this.pickStreetWalkPath(entry) : this.pickWanderPoint(entry);
-      if (this.isWaypointPathClear(entry.position, candidate)) return candidate;
+      if (!this.clearOfKeepOut(entry.position, candidate)) continue;
+      const goal = candidate[candidate.length - 1];
+      if (goal && this.crowdedAt(entry, goal)) continue;
+      if (this.options.walkable && !this.isWaypointPathWalkable(entry.position, candidate)) continue;
+      if (this.options.open || this.isWaypointPathClear(entry.position, candidate)) return candidate;
     }
     return [];
   }
 
+  /** Whether someone else (of this crowd) stands at, or is on their way to, (x, z) — within PERSONAL_SPACE. */
+  private crowdedAt(entry: CrowdEntry, p: { x: number; z: number }): boolean {
+    for (const o of this.entries) {
+      if (o === entry) continue;
+      if (Math.hypot(o.position.x - p.x, o.position.z - p.z) < PERSONAL_SPACE) return true;
+      const goal = o.waypoints[o.waypoints.length - 1];
+      if (goal && Math.hypot(goal.x - p.x, goal.z - p.z) < PERSONAL_SPACE) return true;
+    }
+    return false;
+  }
+
+  /** Whether every step of a path (every half metre) is somewhere people may be (see CrowdOptions.walkable). */
+  private isWaypointPathWalkable(start: { x: number; z: number }, waypoints: { x: number; z: number }[]): boolean {
+    const walkable = this.options.walkable!;
+    let from = start;
+    for (const to of waypoints) {
+      const len = Math.hypot(to.x - from.x, to.z - from.z);
+      for (let d = 0.5; d <= len; d += 0.5) if (!walkable(from.x + ((to.x - from.x) * d) / len, from.z + ((to.z - from.z) * d) / len)) return false;
+      if (!walkable(to.x, to.z)) return false;
+      from = to;
+    }
+    return true;
+  }
+
+  /** Whether a path stays out of every keep-out circle (see CrowdOptions.keepOut). */
+  private clearOfKeepOut(start: { x: number; z: number }, waypoints: { x: number; z: number }[]): boolean {
+    const circles = this.options.keepOut;
+    if (!circles?.length) return true;
+    let from = start;
+    for (const to of waypoints) {
+      const dx = to.x - from.x;
+      const dz = to.z - from.z;
+      const len2 = dx * dx + dz * dz || 1;
+      for (const c of circles) {
+        const t = Math.max(0, Math.min(1, ((c.x - from.x) * dx + (c.z - from.z) * dz) / len2));
+        if (Math.hypot(from.x + dx * t - c.x, from.z + dz * t - c.z) < c.radius) return false;
+      }
+      from = to;
+    }
+    return true;
+  }
+
+  /** "road" mode: the next stop a few route points on, kept to the walker's right of the line. */
+  private pickRoadStop(entry: CrowdEntry): { x: number; z: number }[] {
+    const route = this.options.route;
+    if (!route || route.length < 2) return [];
+    const last = route.length - 1;
+    let next = entry.routeIndex + entry.routeDir * ROAD_STEP_POINTS;
+    if (this.options.loop) next = (next + route.length) % route.length;
+    else next = Math.max(0, Math.min(last, next));
+    entry.routeIndex = next;
+    const a = route[Math.max(0, next - 1)];
+    const b = route[Math.min(last, next + 1)];
+    const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    const tx = ((b.x - a.x) / len) * entry.routeDir;
+    const tz = ((b.z - a.z) / len) * entry.routeDir;
+    const side = this.options.sideOffset ?? ROAD_SIDE_OFFSET;
+    return [{ x: route[next].x + tz * side, z: route[next].z - tx * side }];
+  }
+
   private pickWanderPoint(entry: CrowdEntry): { x: number; z: number }[] {
+    // (2026-11-29, the user: the villagers nearer the houses — two walks in three go to one of them.)
+    const spots = this.options.spots;
+    if (spots?.length && Math.random() < 0.66) {
+      // (One of a few picked at random, the nearest of them that's not where they stand: a walk to the next house or two, not across town.)
+      let s = spots[Math.floor(Math.random() * spots.length)];
+      let best = Infinity;
+      for (let k = 0; k < 5; k++) {
+        const c = spots[Math.floor(Math.random() * spots.length)];
+        const d = Math.hypot(c.x - entry.position.x, c.z - entry.position.z);
+        if (d > 3 && d < best) {
+          best = d;
+          s = c;
+        }
+      }
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 1.2;
+      return [{ x: s.x + Math.sin(a) * r, z: s.z + Math.cos(a) * r }];
+    }
     const seed = Math.random();
     const angle = seed * Math.PI * 2;
-    const dist = Math.random() * entry.radius;
+    const dist = Math.pow(Math.random(), this.options.outward ? 0.45 : 1) * entry.radius;
     return [{ x: entry.home.x + Math.sin(angle) * dist, z: entry.home.z + Math.cos(angle) * dist }];
   }
 
@@ -458,9 +855,7 @@ export class CrowdManager {
     if (dist < 0.05) return true;
     const origin = new Vector3(from.x, 1, from.z);
     const direction = new Vector3(dx / dist, 0, dz / dist);
-    const ray = new Ray(origin, direction, dist);
-    const hit = this.scene.pickWithRay(ray, (mesh) => mesh.name.startsWith("building-"));
-    return !hit?.hit;
+    return !rayBlocked(this.scene, origin, direction, dist, (mesh) => mesh.name.startsWith("building-"));
   }
 
   /** Validates every leg of a multi-waypoint path (streetWalk's own two-leg L path included), not just the final destination — a corner-to-corner leg needs to be clear too, not just start-to-corner. */
@@ -486,20 +881,26 @@ export class CrowdManager {
    * through blocks, which is the actual point.
    */
   private pickStreetWalkPath(entry: CrowdEntry): { x: number; z: number }[] {
-    const half = Math.floor(CITY_SPAN / CELL_SIZE);
-    const startGridX = nearestGridLine(entry.position.x);
-    // Streets end at the ring road inside the wall, so both the corner and
-    // the destination have to lie inside it — retry until they do.
-    const limit = RING_ROAD_RADIUS - 4;
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const destGridX = (Math.floor(Math.random() * (half * 2 + 1)) - half) * CELL_SIZE;
-      const destGridZ = (Math.floor(Math.random() * (half * 2 + 1)) - half) * CELL_SIZE;
-      const corner = { x: startGridX + STREET_SIDEWALK_OFFSET, z: destGridZ };
-      const dest = { x: destGridX, z: destGridZ + STREET_SIDEWALK_OFFSET };
-      if (Math.hypot(corner.x, corner.z) < limit && Math.hypot(dest.x, dest.z) < limit) return [corner, dest];
+    // Along the street they're nearest (the capital's winding streets — content/cities/kushtar/plan), one way or the other, a little
+    // to its side as people keep to the edge, for a stretch of it.
+    const near = nearestKushtarStreet(entry.position.x, entry.position.z);
+    if (!near) return [];
+    const pts = near.street.pts;
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const side = (Math.random() < 0.5 ? -1 : 1) * Math.max(0.6, near.street.width / 2 - 0.9);
+    const steps = 6 + Math.floor(Math.random() * 14);
+    const out: { x: number; z: number }[] = [];
+    for (let k = 1, i = near.i + (dir > 0 ? 1 : 0); k <= steps && i >= 0 && i < pts.length; k++, i += dir) {
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(pts.length - 1, i + 1)];
+      const len = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      const p = { x: pts[i].x - ((b.z - a.z) / len) * side, z: pts[i].z + ((b.x - a.x) / len) * side };
+      if (Math.hypot(p.x, p.z) > RING_ROAD_RADIUS - 4) break;
+      out.push(p);
     }
-    return [];
+    return out;
   }
+
 
   /**
    * Looks for another currently-paused, not-already-conversing member of
@@ -564,21 +965,57 @@ export class CrowdManager {
     if (dist < ARRIVE_THRESHOLD) {
       entry.waypoints.shift();
       if (entry.waypoints.length === 0) {
-        entry.pauseTimer =
-          this.mode === "streetWalk"
-            ? STREET_PAUSE_MIN + Math.random() * (STREET_PAUSE_MAX - STREET_PAUSE_MIN)
-            : PAUSE_MIN + Math.random() * (PAUSE_MAX - PAUSE_MIN);
+        if (this.mode === "road") {
+          // Walking on — unless that was the end of the route: a rest, then back the other way.
+          const atEnd = !this.options.loop && (entry.routeIndex <= 0 || entry.routeIndex >= (this.options.route?.length ?? 1) - 1);
+          if (atEnd) entry.routeDir = -entry.routeDir;
+          entry.pauseTimer = atEnd ? ROAD_END_PAUSE_MIN + Math.random() * (ROAD_END_PAUSE_MAX - ROAD_END_PAUSE_MIN) : 0;
+          entry.moving = atEnd ? false : entry.moving;
+          return;
+        }
+        entry.pauseTimer = this.mode === "streetWalk" ? STREET_PAUSE_MIN + Math.random() * (STREET_PAUSE_MAX - STREET_PAUSE_MIN) : this.options.steadyWalk && !entry.stander ? 0.3 + Math.random() * 0.5 : PAUSE_MIN + Math.random() * (PAUSE_MAX - PAUSE_MIN); // (steady walkers: a moment's pause, and on)
         entry.moving = false;
+        entry.speed = 0;
       }
       return;
     }
 
     entry.moving = true;
-    const speed = this.mode === "streetWalk" ? STREET_WALK_SPEED : WALK_SPEED;
-    const step = Math.min(dist, speed * dt);
-    const nx = entry.position.x + (dx / dist) * step;
-    const nz = entry.position.z + (dz / dist) * step;
-    entry.position.set(nx, sampleTerrainHeight(nx, nz), nz);
+    const cruise = (this.mode === "road" ? ROAD_WALK_SPEED : this.mode === "streetWalk" ? STREET_WALK_SPEED : WALK_SPEED) * entry.walk.cruise;
+    // Easing into a walk, and slowing for the last stop (not the corners on the way).
+    const last = entry.waypoints.length === 1;
+    const goal = last ? Math.min(cruise, Math.max(0.35, dist * 1.4)) : cruise;
+    entry.speed += (goal - entry.speed) * Math.min(1, dt * (goal > entry.speed ? WALK_EASE_IN : WALK_EASE_OUT));
+    const step = Math.min(dist, Math.max(0.05, entry.speed) * dt);
+    // The walk's own pace kept to the speed they're going — slower as they set off and as they slow to a stop.
+    entry.character?.setCurrentPace(Math.max(0.5, Math.min(1.25, entry.speed / entry.walk.clipSpeed)));
+    // Round buildings, not through them (see steerStep) — and if there's no way on, a pause and a new idea of where to go.
+    const next = steerStep(entry.position.x, entry.position.z, (dx / dist) * step, (dz / dist) * step, 0.35, entry.position.y);
+    if (!next) {
+      entry.waypoints.length = 0;
+      entry.moving = false;
+      entry.speed = 0;
+      entry.pauseTimer = 0.8 + Math.random();
+      return;
+    }
+    const nx = next.x;
+    const nz = next.z;
+    // About to walk into someone (of this crowd) — stop short and think again in a moment, rather than through them.
+    if (entry.nearPlayer && this.mode !== "road") {
+      for (const o of this.entries) {
+        if (o === entry) continue;
+        const before = Math.hypot(o.position.x - entry.position.x, o.position.z - entry.position.z);
+        const after = Math.hypot(o.position.x - nx, o.position.z - nz);
+        if (after < PERSONAL_SPACE * 0.8 && after < before) {
+          entry.waypoints.length = 0;
+          entry.moving = false;
+          entry.speed = 0;
+          entry.pauseTimer = 0.6 + Math.random() * 1.2;
+          return;
+        }
+      }
+    }
+    entry.position.set(nx, entry.nearPlayer ? sampleGroundHeight(nx, nz) : entry.position.y, nz);
 
     // Ease the facing yaw toward the movement direction rather than
     // snapping — a real turn, not an instant flip.

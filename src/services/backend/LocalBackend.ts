@@ -83,9 +83,13 @@ export class LocalBackend implements GameBackend {
   async logIn(username: string, password: string): Promise<PublicUser> {
     if (password.length > MAX_PASSWORD_LENGTH) throw new BackendError("Wrong username or password.");
     const account = this.accounts()[username.toLowerCase()];
-    if (!account || (await hashPassword(password, account.salt)) !== account.hash) {
-      throw new BackendError("Wrong username or password.");
+    // Everything here is on this device anyway, so there's nothing to hide by being vague: say which it is.
+    if (!account) {
+      throw new BackendError(
+        `There's no account "${username}" in this browser. Accounts are saved only in the browser (and at the web address) they were made in — a different device, browser or game link starts empty.`,
+      );
     }
+    if ((await hashPassword(password, account.salt)) !== account.hash) throw new BackendError("That password isn't right.");
     return this.startSession(account);
   }
 
@@ -133,6 +137,8 @@ export class LocalBackend implements GameBackend {
   private startSession(account: StoredAccount): PublicUser {
     this.user = { id: account.id, username: account.username, createdAt: account.createdAt };
     write(SESSION_KEY, account.id);
+    // Ask the browser to keep this site's data rather than clear it when space is short or the site hasn't been visited for a while.
+    void navigator.storage?.persist?.().catch(() => {});
     return this.user;
   }
 

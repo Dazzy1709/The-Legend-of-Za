@@ -27,17 +27,17 @@ const TONE_TITLE: Record<LevelUpNotice["tone"], string> = {
 export function LevelUpBanner({ notices }: { notices: LevelUpNotice[] }) {
   if (notices.length === 0) return null;
   return (
-    <div className="pointer-events-none fixed left-1/2 top-24 z-30 flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="pointer-events-none fixed left-1/2 top-24 z-30 flex -translate-x-1/2 flex-col items-center gap-2 compact:top-[3rem]!">
       {notices.map((n) => (
         <div
           key={n.id}
-          className={`min-w-56 rounded-md border px-4 py-2.5 text-center shadow-xl backdrop-blur-sm [animation:levelup-in_350ms_ease-out] ${
+          className={`min-w-56 rounded-md border px-4 py-2.5 text-center compact:min-w-0! compact:px-3! compact:py-1! compact:text-sm! shadow-xl [animation:levelup-in_350ms_ease-out] ${
             TONE_BOX[n.tone]
           }`}
         >
           <p className={`font-serif text-lg tracking-wide ${TONE_TITLE[n.tone]}`}>{n.title}</p>
           {n.lines.map((line) => (
-            <p key={line} className="text-xs text-stone-200 tabular-nums">
+            <p key={line} className="text-xs text-stone-200 tabular-nums compact:hidden!">
               {line}
             </p>
           ))}

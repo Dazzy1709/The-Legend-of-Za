@@ -3,10 +3,10 @@
 // character, a camp), ending with the glide into the gameplay camera.
 
 import { Vector3 } from "@babylonjs/core";
-import type { CutsceneCaption, CutsceneDefinition, CutsceneEvent, CutsceneKind } from "../../../babylon/cutscenes/types";
-import { withHandover } from "./handover";
+import type { CutsceneCaption, CutsceneDefinition, CutsceneEvent, CutsceneKind, CutsceneStaging } from "../../../babylon/cutscenes/types";
+import { HANDOVER_SHARE, withHandover } from "./handover";
 
-export interface OrbitShotOptions {
+export interface OrbitShotOptions extends CutsceneStaging {
   id: string;
   kind?: CutsceneKind;
   seconds: number;
@@ -38,9 +38,13 @@ export function orbitShot(o: OrbitShotOptions): CutsceneDefinition {
     skippable: o.skippable ?? true,
     captions: o.captions,
     events: o.events,
-    camera: withHandover(
-      (main) => ({ alpha: o.fromAngle + o.sweep * easeInOutSine(main), beta: o.beta, radius: o.radius, target: focus }),
-      o.handover ?? true
-    ),
+    actors: o.actors,
+    hideNpcs: o.hideNpcs,
+    hidePlayer: o.hidePlayer,
+    playerAt: o.playerAt,
+    timeOfDay: o.timeOfDay,
+    hideCrowdsNear: o.hideCrowdsNear,
+    handoverSeconds: (o.handover ?? true) ? o.seconds * HANDOVER_SHARE : 0,
+    camera: withHandover((main) => ({ alpha: o.fromAngle + o.sweep * easeInOutSine(main), beta: o.beta, radius: o.radius, target: focus }), o.handover ?? true),
   };
 }

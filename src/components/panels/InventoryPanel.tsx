@@ -1,162 +1,209 @@
 // src/components/panels/InventoryPanel.tsx
+// The bag: ten slots, weapons and buds alike. Tap one to see what it is and to use it, hold it or drop it; drag one onto another to swap
+// them (the first seven are the bar at the bottom of the screen, on the keys 1 to 7).
 import { useRef, useState } from "react";
-import type { PlayerState } from "../../types.ts";
+import type { InventoryEntry, WeaponKind } from "../../types";
 import { STRAINS } from "../../content/items/strains";
+import { BAG_SLOTS, HOTBAR_SLOTS, MAX_GRAMS, type BagItem, bagItems } from "../../content/items/bag";
 import { ItemIcon } from "../shared/ItemIcon";
+import type { WeaponProgress } from "../../babylon/progression/Progression";
+import { WeaponCard } from "../shared/WeaponIcon";
+import { ABILITIES, ELEMENTS, WEAPON_DEFS, weaponAbilityAt, weaponSpeedName, weaponTier } from "../../content/items/weaponCatalog";
+import { PANEL, PANEL_BACKDROP, PANEL_BUTTON, PANEL_CLOSE, PANEL_HEAD, PANEL_NOTE, PANEL_RULE, PANEL_TITLE } from "../shared/panelStyle";
 
 interface InventoryPanelProps {
-  player: PlayerState;
+  weapons: WeaponKind[];
+  inventory: InventoryEntry[];
+  order: string[];
+  equippedWeapon: WeaponKind | null;
+  progress?: Record<WeaponKind, WeaponProgress>;
+  /** Off in a Zombies run and the flashbacks: what's carried there isn't his to leave lying about. */
+  canDrop: boolean;
   onUseStrain: (strainId: string) => void;
-  /** Drop the item in slot `from` onto slot `to` — see the reducer's MOVE_INVENTORY_ITEM for swap/move rules. */
-  onMoveItem: (from: number, to: number) => void;
+  onSelectWeapon: (weapon: WeaponKind) => void;
+  onUnequipWeapon: () => void;
+  /** Drop the thing in slot `from` onto slot `to`. */
+  onMove: (from: number, to: number) => void;
+  /** Leave it on the ground — for a strain, `grams` of it. */
+  onDropWeapon: (weapon: WeaponKind) => void;
+  onDropStrain: (strainId: string, grams: number) => void;
   onClose: () => void;
 }
 
-// Minecraft-style grid: fixed slot count, empty slots render as bare
-// sockets. The first 3 slots are exactly what HUD's own side dock
-// shows — dragging items around here changes both at once, since the
-// dock reads directly off the front of this same inventory array.
-const SLOT_COUNT = 24;
-/** Pointer travel (px) before a press on an item counts as a drag rather than a click. */
+/** Pointer travel (px) before a press counts as a drag rather than a tap. */
 const DRAG_THRESHOLD = 6;
 
-interface DragState {
-  from: number;
-  strainId: string;
-  startX: number;
-  startY: number;
-  x: number;
-  y: number;
-  /** True once the pointer has moved past DRAG_THRESHOLD. */
-  active: boolean;
-  /** Slot currently under the pointer, if any. */
-  over: number | null;
-}
-
-const GRID_COLUMNS = 6;
-
-/** Keeps a slot's tooltip inside the panel: edge columns anchor to their inner side instead of centering. */
-function tooltipPosition(index: number): string {
-  const column = index % GRID_COLUMNS;
-  if (column === 0) return "left-0";
-  if (column === GRID_COLUMNS - 1) return "right-0";
-  return "left-1/2 -translate-x-1/2";
-}
-
-/** The slot index under a screen point — slots carry a data-slot attribute. */
 function slotAt(x: number, y: number): number | null {
-  const el = document.elementFromPoint(x, y)?.closest("[data-slot]");
-  const value = el?.getAttribute("data-slot");
+  const value = document.elementFromPoint(x, y)?.closest("[data-slot]")?.getAttribute("data-slot");
   return value == null ? null : Number(value);
 }
 
-export function InventoryPanel({ player, onUseStrain, onMoveItem, onClose }: InventoryPanelProps) {
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [drag, setDrag] = useState<DragState | null>(null);
-  // A drag ends with a click event on the same button; this swallows it so
-  // dropping an item doesn't also use it.
-  const suppressClickRef = useRef(false);
+export function InventoryPanel({
+  weapons,
+  inventory,
+  order,
+  equippedWeapon,
+  progress,
+  canDrop,
+  onUseStrain,
+  onSelectWeapon,
+  onUnequipWeapon,
+  onMove,
+  onDropWeapon,
+  onDropStrain,
+  onClose,
+}: InventoryPanelProps) {
+  const items = bagItems(weapons, inventory, order);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ from: number; startX: number; startY: number; x: number; y: number; active: boolean; over: number | null } | null>(null);
+  const dragged = useRef(false);
+  const selected = items.find((i) => i.key === selectedKey) ?? null;
+  const slots = Math.max(BAG_SLOTS, items.length);
+  const over = items.length > BAG_SLOTS;
+  const drawn = drag?.active ? items[drag.from] : null;
 
-  // Pointer events rather than HTML5 drag-and-drop, so dragging works the
-  // same with a mouse and on touch screens.
-  const handlePointerDown = (e: React.PointerEvent, index: number, strainId: string) => {
-    if (e.button !== 0) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDrag({ from: index, strainId, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, active: false, over: null });
-  };
-
-  const handlePointerMove = (e: React.PointerEvent) => {
-    if (!drag) return;
-    const active = drag.active || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > DRAG_THRESHOLD;
-    setDrag({ ...drag, x: e.clientX, y: e.clientY, active, over: active ? slotAt(e.clientX, e.clientY) : null });
-    if (active) setHoveredIndex(null);
-  };
-
-  const handlePointerUp = (e: React.PointerEvent) => {
-    if (!drag) return;
-    if (drag.active) {
-      suppressClickRef.current = true;
-      const to = slotAt(e.clientX, e.clientY);
-      if (to !== null && to !== drag.from) onMoveItem(drag.from, to);
-    }
-    setDrag(null);
-  };
-
-  const handleClick = (strainId: string) => {
-    if (suppressClickRef.current) {
-      suppressClickRef.current = false;
-      return;
-    }
-    onUseStrain(strainId);
-  };
+  const icon = (item: BagItem, size: number, faded = false) =>
+    item.type === "weapon" ? (
+      <WeaponCard kind={item.kind} level={progress?.[item.kind]?.level ?? 1} size={size} selected={equippedWeapon === item.kind} />
+    ) : (
+      <ItemIcon strainId={item.strainId} size={size - 14} className={faded ? "opacity-30" : ""} />
+    );
 
   return (
-    <div className="fixed inset-0 z-20 bg-black/60 flex items-end sm:items-center justify-center p-3 sm:p-6 short:p-2">
-      {/* Never taller than the screen — on a sideways phone the slots scroll, in a wider grid. */}
-      <div className="flex max-h-full w-full max-w-lg flex-col bg-stone-800 border-4 border-stone-950 rounded-md shadow-2xl overflow-hidden short:max-w-xl" style={{ fontFamily: "monospace" }}>
-        <div className="flex items-center justify-between px-4 py-2.5 bg-stone-900 border-b-4 border-stone-950">
-          <span className="text-stone-200 text-sm tracking-wide">Satchel</span>
-          <button onClick={onClose} className="text-stone-400 hover:text-stone-100 text-sm">
-            ✕
+    <div className={PANEL_BACKDROP}>
+      <div className={`${PANEL} max-w-lg short:max-w-2xl`}>
+        <div className={PANEL_HEAD}>
+          <div>
+            <span className={PANEL_TITLE}>Bag</span>
+            <span className={`ml-3 font-display text-xs tabular-nums ${over ? "text-red-300" : "text-amber-300"}`}>
+              {items.length} / {BAG_SLOTS}
+            </span>
+          </div>
+          <button onClick={onClose} className={PANEL_CLOSE}>
+            Close
           </button>
+          <span className={PANEL_RULE} />
         </div>
 
-        <p className="px-4 pt-3 text-[11px] text-stone-400 short:pt-2">
-          Drag items to rearrange — the first 3 slots also show on the side dock. Click an item to use it.
-        </p>
+        <div className="min-h-0 overflow-y-auto">
+          <p className={`px-4 pt-3 short:pt-2 ${PANEL_NOTE}`}>
+            {over
+              ? `You're carrying more than the ${BAG_SLOTS} a bag holds — nothing new fits till you drop or sell some.`
+              : `Tap a thing to use or drop it, drag to swap. Slots 1–${HOTBAR_SLOTS} are on your bar, and on those keys. Up to ${MAX_GRAMS} g of each bud.`}
+          </p>
 
-        <div className="grid min-h-0 grid-cols-6 gap-1.5 overflow-y-auto p-4 short:grid-cols-8 short:p-3">
-          {Array.from({ length: SLOT_COUNT }).map((_, index) => {
-            const entry = player.inventory[index];
-            const strain = entry ? STRAINS[entry.strainId] : undefined;
-            const isDockSlot = index < 3;
-            const isDragSource = drag?.active && drag.from === index;
-            const isDropTarget = drag?.active && drag.over === index && drag.from !== index;
-            return (
-              <div
-                key={index}
-                data-slot={index}
-                className="relative aspect-square"
-                onMouseEnter={() => strain && !drag && setHoveredIndex(index)}
-                onMouseLeave={() => setHoveredIndex(null)}
-              >
+          <div className="grid grid-cols-5 gap-2 p-4 short:grid-cols-10 short:p-3">
+            {Array.from({ length: slots }, (_, index) => {
+              const item = items[index];
+              const isTarget = drag?.active && drag.over === index && drag.from !== index;
+              return (
                 <button
-                  onClick={() => strain && handleClick(strain.id)}
-                  onPointerDown={(e) => strain && handlePointerDown(e, index, strain.id)}
-                  onPointerMove={handlePointerMove}
-                  onPointerUp={handlePointerUp}
+                  key={index}
+                  data-slot={index}
+                  disabled={!item && !drag?.active}
+                  onPointerDown={(e) => {
+                    if (!item || e.button !== 0) return;
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    setDrag({ from: index, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY, active: false, over: null });
+                  }}
+                  onPointerMove={(e) => {
+                    if (!drag) return;
+                    const active = drag.active || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > DRAG_THRESHOLD;
+                    setDrag({ ...drag, x: e.clientX, y: e.clientY, active, over: active ? slotAt(e.clientX, e.clientY) : null });
+                  }}
+                  onPointerUp={(e) => {
+                    if (drag?.active) {
+                      dragged.current = true;
+                      const to = slotAt(e.clientX, e.clientY);
+                      if (to !== null && to !== drag.from) onMove(drag.from, to);
+                    }
+                    setDrag(null);
+                  }}
                   onPointerCancel={() => setDrag(null)}
-                  disabled={!strain}
-                  title={strain?.name}
-                  className={`h-full w-full touch-none select-none rounded-sm border-2 flex items-center justify-center transition-colors ${
-                    strain
-                      ? "border-stone-950 bg-stone-700 hover:bg-stone-600 cursor-grab active:cursor-grabbing"
-                      : "border-stone-700/60 bg-stone-900/60 cursor-default"
-                  } ${isDockSlot ? "ring-2 ring-emerald-600/70" : ""} ${isDropTarget ? "border-amber-400! bg-stone-600!" : ""}`}
+                  onClick={() => {
+                    if (dragged.current) {
+                      dragged.current = false;
+                      return;
+                    }
+                    if (item) setSelectedKey(item.key === selectedKey ? null : item.key);
+                  }}
+                  className={`med-slot relative flex aspect-square touch-none select-none items-center justify-center transition-colors ${item ? "cursor-grab hover:border-amber-200" : "opacity-55"} ${item && item.key === selectedKey ? "med-slot-on" : ""} ${isTarget ? "border-amber-300! bg-amber-500/15!" : ""} ${index < HOTBAR_SLOTS ? "border-b-2 border-b-amber-400/70" : ""}`}
                 >
-                  {strain && <ItemIcon strainId={strain.id} className={`h-4/5 w-4/5 ${isDragSource ? "opacity-30" : ""}`} />}
+                  {item && <span className={drag?.active && drag.from === index ? "opacity-30" : ""}>{icon(item, 54)}</span>}
+                  {index < HOTBAR_SLOTS && <span className="font-display pointer-events-none absolute top-0 left-1 text-[10px] text-amber-100/80 [text-shadow:0_1px_2px_#000]">{index + 1}</span>}
+                  {item?.type === "strain" && <span className="med-tag font-display pointer-events-none absolute -right-1 -bottom-1 px-1 text-[10px]">{item.quantity}g</span>}
                 </button>
-                {entry && entry.quantity > 1 && !isDragSource && (
-                  <span className="pointer-events-none absolute bottom-0.5 right-1 text-[10px] text-white" style={{ textShadow: "1px 1px 0 #000" }}>
-                    {entry.quantity}
-                  </span>
-                )}
-                {hoveredIndex === index && strain && (
-                  <div className={`pointer-events-none absolute top-full z-10 mt-1.5 w-44 ${tooltipPosition(index)} rounded-sm border border-stone-950 bg-stone-950/95 px-2 py-1.5 text-left shadow-xl`}>
-                    <p className="text-stone-100 text-[11px]">{strain.name}</p>
-                    <p className="text-stone-400 text-[10px] mt-0.5 leading-snug">{strain.description}</p>
+              );
+            })}
+          </div>
+
+          {/* What's chosen: its story, and what can be done with it. */}
+          <div className="min-h-24 border-t border-amber-100/10 px-4 py-3 short:min-h-0 short:py-2">
+            {!selected && <p className={PANEL_NOTE}>Nothing chosen.</p>}
+            {selected?.type === "weapon" &&
+              (() => {
+                const def = WEAPON_DEFS[selected.kind];
+                const p = progress?.[selected.kind];
+                const level = p?.level ?? 1;
+                const power = weaponAbilityAt(selected.kind, level);
+                const held = equippedWeapon === selected.kind;
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm text-stone-100">{def.name}</p>
+                      <p className="text-xs text-stone-400">
+                        {weaponTier(level).name}, level {level}
+                        {p ? ` · ${p.damage} dmg` : ""} · {weaponSpeedName(selected.kind)}
+                        {def.staff ? ` · ⚡ ${ELEMENTS[def.staff.element].name}` : power ? ` · ✦ ${ABILITIES[power].name}` : ""}
+                      </p>
+                      <p className="mt-0.5 text-xs leading-snug text-stone-500">{def.description}</p>
+                    </div>
+                    <div className="flex shrink-0 gap-1.5">
+                      <button onClick={() => (held ? onUnequipWeapon() : onSelectWeapon(selected.kind))} className={PANEL_BUTTON}>
+                        {held ? "Put away" : "Hold"}
+                      </button>
+                      {canDrop && (
+                        <button onClick={() => onDropWeapon(selected.kind)} className={PANEL_BUTTON}>
+                          Drop
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
+                );
+              })()}
+            {selected?.type === "strain" && (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm text-stone-100">
+                    {STRAINS[selected.strainId]?.name} <span className="text-stone-500">{selected.quantity} g</span>
+                  </p>
+                  <p className="mt-0.5 text-xs leading-snug text-stone-500">{STRAINS[selected.strainId]?.description}</p>
+                </div>
+                <div className="flex shrink-0 gap-1.5">
+                  <button onClick={() => onUseStrain(selected.strainId)} className={PANEL_BUTTON}>
+                    Use
+                  </button>
+                  {canDrop && (
+                    <button onClick={() => onDropStrain(selected.strainId, 1)} className={PANEL_BUTTON}>
+                      Drop 1 g
+                    </button>
+                  )}
+                  {canDrop && selected.quantity > 1 && (
+                    <button onClick={() => onDropStrain(selected.strainId, selected.quantity)} className={PANEL_BUTTON}>
+                      Drop all
+                    </button>
+                  )}
+                </div>
               </div>
-            );
-          })}
+            )}
+          </div>
         </div>
       </div>
 
-      {/* The item following the pointer while dragging. */}
-      {drag?.active && (
+      {/* The thing following the pointer while it's dragged. */}
+      {drawn && drag && (
         <div className="pointer-events-none fixed z-30 -translate-x-1/2 -translate-y-1/2 drop-shadow-lg" style={{ left: drag.x, top: drag.y }}>
-          <ItemIcon strainId={drag.strainId} size={40} />
+          {icon(drawn, 48)}
         </div>
       )}
     </div>

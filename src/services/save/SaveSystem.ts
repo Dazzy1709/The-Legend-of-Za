@@ -7,12 +7,15 @@
 import { SAVE_VERSION, type SaveGame } from "../../../shared/save";
 import type { EngineState } from "../../babylon/core/GameEngine";
 import type { GameState } from "../../state/useGameState";
+import { clampInventory, strainSellPrice } from "../../content/items/bag";
+
+const REMOVED_WEAPONS: string[] = ["xBlade", "gun", "katana"];
 
 export function buildSave(engine: EngineState, ui: GameState): SaveGame {
   return {
     version: SAVE_VERSION,
     savedAt: new Date().toISOString(),
-    player: { ...engine.player, gold: ui.player.gold, equippedWeapon: ui.equippedWeapon, ownedWeapons: [...ui.ownedWeapons] },
+    player: { ...engine.player, gold: ui.player.gold, equippedWeapon: ui.equippedWeapon, ownedWeapons: [...ui.ownedWeapons], bagOrder: [...ui.bagOrder] },
     progression: engine.progression,
     inventory: ui.player.inventory.map((i) => ({ itemId: i.strainId, quantity: i.quantity })),
     story: {
@@ -24,6 +27,13 @@ export function buildSave(engine: EngineState, ui: GameState): SaveGame {
     vehicles: engine.vehicles,
     world: engine.world,
     stats: engine.stats,
+    loot: engine.loot,
+    challenges: engine.challenges,
+    // (These three were left out once — the Budmobile's upgrades, the Survival records and his magic were lost on every reload.)
+    garage: engine.garage,
+    shield: engine.shield,
+    survival: engine.survival,
+    magic: engine.magic,
   };
 }
 
@@ -32,17 +42,24 @@ export interface UiStartState {
   gold: number;
   equippedWeapon: GameState["equippedWeapon"];
   ownedWeapons: GameState["ownedWeapons"];
+  bagOrder: string[];
   inventory: { strainId: string; quantity: number }[];
   reputation: Record<string, number>;
   questFlags: string[];
 }
 
 export function uiStateFromSave(save: SaveGame): UiStartState {
+  // A save from before the bag's limit: what's over 10 g of a strain goes for what Customer Support would have paid. (Its weapons and
+  // strains all stay, even over the ten slots — nothing new fits till he's under.)
+  const { inventory, over } = clampInventory(save.inventory.map((i) => ({ strainId: i.itemId, quantity: i.quantity })));
+  const refund = over.reduce((sum, i) => sum + i.quantity * strainSellPrice(i.strainId), 0);
   return {
-    gold: save.player.gold,
-    equippedWeapon: save.player.equippedWeapon,
-    ownedWeapons: save.player.ownedWeapons,
-    inventory: save.inventory.map((i) => ({ strainId: i.itemId, quantity: i.quantity })),
+    gold: save.player.gold + refund,
+    // (The Skunk X-Blade, the Blunderbud and the Kief Katana are gone from the game: a save that had them simply doesn't any more.)
+    equippedWeapon: save.player.equippedWeapon && REMOVED_WEAPONS.includes(save.player.equippedWeapon) ? null : save.player.equippedWeapon,
+    ownedWeapons: save.player.ownedWeapons.filter((k) => !REMOVED_WEAPONS.includes(k)),
+    bagOrder: save.player.bagOrder ?? [],
+    inventory,
     reputation: save.story.reputation,
     questFlags: save.story.flags,
   };

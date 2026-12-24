@@ -9,7 +9,7 @@ export function PrivacyPolicy() {
       <p className="mb-3 text-xs text-stone-500">Last updated {PRIVACY_POLICY_UPDATED}</p>
       {PRIVACY_POLICY.map((section) => (
         <section key={section.heading} className="mb-4">
-          <h3 className="mb-1 font-bold tracking-wide text-stone-100 uppercase">{section.heading}</h3>
+          <h3 className="font-display mb-1 tracking-[0.12em] text-amber-100 uppercase">{section.heading}</h3>
           {section.body.map((p) => (
             <p key={p} className="mb-1.5">
               {p}

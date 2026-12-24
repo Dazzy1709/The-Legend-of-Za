@@ -31,8 +31,8 @@ export const BUDMOBILE: HoverVehicleDef = {
   length: 3.1,
   heightScale: 0.62,
   hoverHeight: 0.35,
-  cruiseSpeed: 16,
-  boostSpeed: 32,
-  climbSpeed: 9,
+  cruiseSpeed: 24,
+  boostSpeed: 46,
+  climbSpeed: 17,
   maxAltitude: 90,
 };

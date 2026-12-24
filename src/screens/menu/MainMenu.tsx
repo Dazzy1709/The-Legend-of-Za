@@ -1,8 +1,11 @@
 // src/screens/menu/MainMenu.tsx
-// The main menu, Black Ops 2-style: a column of big selectable options on
-// the left, details for the highlighted one on the right. Choosing an
-// option either does it (Single Player starts the game) or opens a panel
-// in its place (sign in, account, privacy) with Esc / Back to return.
+// The main menu, laid out like Portal 2's: the scene fills the screen (two
+// lads over an open chest of gold, the castle behind), drifting slowly like
+// a camera move in a film, the title
+// carved in old gold on the left with the options in a plain column under
+// it and a line about the highlighted one beneath. Choosing an option
+// either does it (Single Player starts the game) or opens a panel in the
+// list's place (sign in, account, privacy) with Esc / Back to return.
 //
 // Single Player needs an account, so progress is saved to it: signed out,
 // it opens the sign-in panel first and starts the game straight after.
@@ -11,14 +14,17 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { GameBackend, PublicUser } from "../../services/backend";
 import { summarizeSave, type SaveGame } from "../../../shared/save";
-import { STORY } from "../../content/story/missions";
 import { MenuList, type MenuItem } from "./MenuList";
+import { GameTitle } from "./GameTitle";
 import { AuthPanel } from "./AuthPanel";
 import { AccountPanel } from "./AccountPanel";
 import { PrivacyPolicy } from "./PrivacyPolicy";
 import { formatPlayTime, timeAgo } from "./format";
 
 type Screen = "main" | "signIn" | "account" | "privacy" | "newGame";
+
+/** The menu's scene: one painting (WebP, ~75 KB), drifted across by CSS (see .menu-drift). */
+const MENU_BACKGROUND = "/assets/ui/menu-background.webp";
 
 interface MainMenuProps {
   backend: GameBackend;
@@ -30,18 +36,34 @@ interface MainMenuProps {
   onAuthenticated: (user: PublicUser, andPlay: boolean) => void;
   /** Start playing: continue `save`, or a new game when null. */
   onPlay: (save: SaveGame | null) => void;
+  /** Opens the Multiplayer menu (undefined: this build has no server — accounts on the device only). */
+  onMultiplayer?: () => void;
   onLogOut: () => void;
   onAccountDeleted: () => void;
 }
 
-export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay, onLogOut, onAccountDeleted }: MainMenuProps) {
+export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay, onMultiplayer, onLogOut, onAccountDeleted }: MainMenuProps) {
   const [screen, setScreen] = useState<Screen>("main");
   const [selected, setSelected] = useState(0);
   /** The sign-in panel was opened by Single Player — play once signed in. */
   const [playAfterSignIn, setPlayAfterSignIn] = useState(false);
+  const [backgroundReady, setBackgroundReady] = useState(false);
 
   const summary = save ? summarizeSave(save) : null;
-  const missionTitle = summary?.activeMissionId ? STORY.find((m) => m.id === summary.activeMissionId)?.title : null;
+  // (The story comes with the game's own code — loaded behind the menu, not before it: see App's loadGame.)
+  const [loadedTitle, setLoadedTitle] = useState<{ id: string; title: string | null } | null>(null);
+  const activeMissionId = summary?.activeMissionId;
+  useEffect(() => {
+    if (!activeMissionId) return;
+    let current = true;
+    void import("../../content/story/missions").then(({ STORY }) => {
+      if (current) setLoadedTitle({ id: activeMissionId, title: STORY.find((m) => m.id === activeMissionId)?.title ?? null });
+    });
+    return () => {
+      current = false;
+    };
+  }, [activeMissionId]);
+  const missionTitle = activeMissionId && loadedTitle?.id === activeMissionId ? loadedTitle.title : null;
 
   const items = useMemo<MenuItem[]>(() => {
     const list: MenuItem[] = [
@@ -54,13 +76,35 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
             ? `Continue your story — Level ${summary.level}${missionTitle ? ` · ${missionTitle}` : ""}. Saved ${timeAgo(summary.savedAt)}, ${formatPlayTime(summary.playTimeSeconds)} played.`
             : "Begin the story of Zaza in Kushtar, capital of the green realm.",
       },
-      { id: "multiplayer", label: "Multiplayer", tag: "Coming soon", disabled: true, description: "Fly, fight and trade with friends. Coming in a future update." },
+      backend.offline
+        ? { id: "multiplayer", label: "Multiplayer", tag: "Offline", disabled: true, description: "You're offline — Multiplayer needs the game server. It's back as soon as you are." }
+        : !onMultiplayer
+          ? { id: "multiplayer", label: "Multiplayer", tag: "Online only", disabled: true, description: "Multiplayer needs the online version of the game, with an account on the server." }
+          : !user
+            ? { id: "multiplayer", label: "Multiplayer", description: "Zombies with up to three friends — or alone. You'll sign in first." }
+            : !summary
+              ? {
+                  id: "multiplayer",
+                  label: "Multiplayer",
+                  tag: "Story first",
+                  disabled: true,
+                  description: "Begin the story first — your character, his level and his weapons are the ones you bring into Multiplayer.",
+                }
+              : {
+                  id: "multiplayer",
+                  label: "Multiplayer",
+                  description: "Zombies with up to three friends — or alone. Survive the rounds, open the Mystery Box, fill the Cauldron. Friends, parties and leaderboards.",
+                },
     ];
     if (user && summary) list.push({ id: "newgame", label: "New Game", description: "Start the story over from the beginning. Your current progress will be replaced." });
-    list.push({ id: "account", label: user ? "Account" : "Sign In", description: user ? `Signed in as ${user.username}. Log out, download your data or delete your account.` : "Sign in or create an account." });
+    list.push({
+      id: "account",
+      label: user ? "Account" : "Sign In",
+      description: user ? `Signed in as ${user.username}. Log out, download your data or delete your account.` : "Sign in or create an account.",
+    });
     list.push({ id: "privacy", label: "Privacy", description: "What the game stores about you, and your choices." });
     return list;
-  }, [user, summary, missionTitle]);
+  }, [user, summary, missionTitle, onMultiplayer, backend.offline]);
 
   // Keep the highlight valid as entries come and go (signing in adds New Game).
   const current = Math.min(selected, items.length - 1);
@@ -72,6 +116,13 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
           if (user) onPlay(save);
           else {
             setPlayAfterSignIn(true);
+            setScreen("signIn");
+          }
+          break;
+        case "multiplayer":
+          if (user) onMultiplayer?.();
+          else {
+            setPlayAfterSignIn(false);
             setScreen("signIn");
           }
           break;
@@ -87,7 +138,7 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
           break;
       }
     },
-    [user, save, onPlay]
+    [user, save, onPlay, onMultiplayer],
   );
 
   const back = useCallback(() => {
@@ -114,30 +165,46 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
 
   return (
     <div className="fixed inset-0 overflow-hidden bg-stone-950 text-stone-100 select-none">
-      {/* Backdrop: a dark, slowly breathing dusk over hills. */}
-      <div className="absolute inset-0 bg-[linear-gradient(180deg,#0c0a09_0%,#1c1917_40%,#292524_68%,#1a2e05_100%)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_70%_85%,rgba(132,204,22,0.18)_0%,transparent_55%)] [animation:menu-breathe_9s_ease-in-out_infinite]" />
-      <div className="absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(255,255,255,0.025)_0px,rgba(255,255,255,0.025)_1px,transparent_1px,transparent_4px)]" />
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_40%,rgba(0,0,0,0.75)_100%)]" />
+      {/* The scene, faded in once it's there and slowly drifting (a camera easing in and across, then back). */}
+      <img
+        src={MENU_BACKGROUND}
+        alt=""
+        aria-hidden
+        draggable={false}
+        onLoad={() => setBackgroundReady(true)}
+        className={`menu-drift absolute inset-0 h-full w-full object-cover object-[65%_center] transition-opacity duration-1000 ${backgroundReady ? "opacity-100" : "opacity-0"}`}
+      />
+      {/* Dusk over the left, where the words are, and a vignette all round. */}
+      <div className="absolute inset-0 bg-linear-to-r from-stone-950/90 via-stone-950/55 to-transparent sm:via-stone-950/35" />
+      <div className="absolute inset-x-0 bottom-0 h-1/2 bg-linear-to-t from-stone-950/80 to-transparent" />
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_60%_45%,transparent_45%,rgba(0,0,0,0.7)_100%)]" />
 
       {/* Padded clear of a phone's notch and home indicator; on a short (sideways phone) screen it tightens up and the middle scrolls. */}
-      <div className="relative z-10 flex h-full flex-col px-[max(1.5rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:px-[max(3.5rem,env(safe-area-inset-left),env(safe-area-inset-right))] sm:py-10 short:py-3 short:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <header>
-          <p className="text-xs font-bold tracking-[0.5em] text-amber-500/90 uppercase">The Legend of</p>
-          <h1 className="text-5xl font-black tracking-[0.08em] text-stone-50 uppercase drop-shadow-[0_0_30px_rgba(245,158,11,0.25)] sm:text-6xl short:text-3xl">Zaza</h1>
-          {notice && <p className="mt-3 max-w-md border-l-4 border-amber-500 bg-stone-900/80 px-3 py-2 text-sm text-amber-100">{notice}</p>}
+      <div className="relative z-10 flex h-full flex-col px-[max(1.5rem,env(safe-area-inset-left),env(safe-area-inset-right))] pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-[max(4rem,env(safe-area-inset-left),env(safe-area-inset-right))] sm:pt-14 short:pt-3 short:pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        <header className="[animation:menu-fade-in_900ms_ease-out]">
+          <GameTitle />
+          {notice && <p className="font-serif mt-4 max-w-md border-l-2 border-amber-500 bg-stone-950/70 px-3 py-2 text-base text-amber-100 short:mt-2 short:text-sm">{notice}</p>}
         </header>
 
-        <div className="mt-8 flex min-h-0 flex-1 flex-col gap-8 overflow-y-auto sm:mt-14 lg:flex-row lg:items-start lg:gap-16 short:mt-3">
-          <div className="w-full max-w-md">
+        <div className="mt-8 flex min-h-0 flex-1 flex-col overflow-y-auto sm:mt-12 short:mt-3">
+          <div className="w-full max-w-md [animation:menu-fade-in_700ms_ease-out]">
             {screen === "main" ? (
-              <MenuList items={items} selected={current} onSelect={setSelected} onConfirm={choose} keyboard={screen === "main"} />
+              <>
+                <MenuList items={items} selected={current} onSelect={setSelected} onConfirm={choose} keyboard={screen === "main"} />
+                {/* A line about the highlighted option, under the list. */}
+                <p
+                  key={items[current]?.id}
+                  className="font-serif mt-5 max-w-sm pl-8 text-base leading-snug text-stone-300 italic drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] [animation:menu-fade-in_300ms_ease-out] sm:text-lg short:mt-2 short:text-sm"
+                >
+                  {items[current]?.description}
+                </p>
+              </>
             ) : (
               <Panel title={panelTitle(screen, playAfterSignIn)} onBack={back}>
                 {screen === "signIn" && (
                   <>
                     {playAfterSignIn && (
-                      <p className="mb-4 border-l-4 border-amber-500 bg-stone-900/80 px-3 py-2 text-sm text-stone-200">
+                      <p className="font-serif mb-4 border-l-2 border-amber-500 bg-stone-900/70 px-3 py-2 text-base text-stone-200">
                         You need an account to play, so your progress gets saved to it. Sign in, or create one in a few seconds.
                       </p>
                     )}
@@ -161,12 +228,12 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
                 {screen === "privacy" && <PrivacyPolicy />}
                 {screen === "newGame" && (
                   <div className="flex flex-col gap-3">
-                    <p className="text-sm text-stone-300">Start the story over? Your saved progress (Level {summary?.level ?? 1}) will be replaced as soon as the new game saves.</p>
+                    <p className="font-serif text-base text-stone-300">Start the story over? Your saved progress (Level {summary?.level ?? 1}) will be replaced as soon as the new game saves.</p>
                     <div className="flex gap-2">
-                      <button onClick={() => onPlay(null)} className="flex-1 bg-rose-700 px-3 py-2.5 text-sm font-black tracking-widest uppercase hover:bg-rose-600">
+                      <button onClick={() => onPlay(null)} className="font-display flex-1 border border-rose-400/50 bg-rose-900/80 px-3 py-2.5 text-sm tracking-[0.2em] uppercase hover:bg-rose-800">
                         Start over
                       </button>
-                      <button onClick={back} className="flex-1 border border-stone-700 px-3 py-2.5 text-sm font-bold tracking-widest uppercase hover:bg-stone-800">
+                      <button onClick={back} className="font-display flex-1 border border-stone-600 px-3 py-2.5 text-sm tracking-[0.2em] uppercase hover:bg-stone-800/80">
                         Cancel
                       </button>
                     </div>
@@ -175,28 +242,26 @@ export function MainMenu({ backend, user, save, notice, onAuthenticated, onPlay,
               </Panel>
             )}
           </div>
-
-          {screen === "main" && (
-            <aside key={items[current]?.id} className="hidden max-w-sm border-l-2 border-amber-500/70 bg-stone-950/60 px-5 py-4 [animation:levelup-in_220ms_ease-out] lg:block">
-              <p className="text-xs font-bold tracking-[0.3em] text-amber-500 uppercase">{items[current]?.label}</p>
-              <p className="mt-2 text-sm leading-relaxed text-stone-300">{items[current]?.description}</p>
-            </aside>
-          )}
         </div>
 
-        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-stone-800 pt-3 text-[11px] font-bold tracking-[0.2em] text-stone-500 uppercase short:pt-2">
+        <footer className="font-serif flex flex-wrap items-center justify-between gap-3 pt-3 text-sm text-stone-400 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] short:pt-1 short:text-xs">
           <span className="[@media(pointer:coarse)]:hidden">
-            <Key>↑↓</Key> Select <Key>Enter</Key> Confirm {screen !== "main" && <><Key>Esc</Key> Back</>}
+            <Key>↑↓</Key> Select <Key>Enter</Key> Confirm{" "}
+            {screen !== "main" && (
+              <>
+                <Key>Esc</Key> Back
+              </>
+            )}
           </span>
           <span>
             {user ? (
               <>
-                Signed in · <span className="text-stone-300">{user.username}</span>
+                Signed in as <span className="text-amber-100/90">{user.username}</span>
               </>
             ) : (
               "Not signed in"
             )}
-            <span className="ml-3 text-stone-600">{backend.kind === "online" ? "Saved to your account" : "Saved on this device"}</span>
+            <span className="ml-3 text-stone-500 italic">{backend.kind === "online" ? "saved to your account" : "saved on this device"}</span>
           </span>
         </footer>
       </div>
@@ -219,20 +284,27 @@ function panelTitle(screen: Screen, playAfterSignIn: boolean): string {
   }
 }
 
+/** A dark panel edged in gilt, in the list's place (sign in, account, privacy, new game). */
 function Panel({ title, onBack, children }: { title: string; onBack: () => void; children: React.ReactNode }) {
   return (
-    <div className="[animation:levelup-in_220ms_ease-out]">
-      <div className="mb-4 flex items-center justify-between">
-        <h2 className="border-l-4 border-amber-500 pl-3 text-2xl font-black tracking-[0.12em] uppercase">{title}</h2>
-        <button onClick={onBack} className="text-xs font-bold tracking-[0.2em] text-stone-400 uppercase hover:text-amber-400">
+    <div className="[animation:menu-fade-in_250ms_ease-out]">
+      <div className="mb-3 flex items-baseline justify-between gap-4">
+        <h2 className="font-display text-2xl font-medium tracking-[0.14em] text-amber-200 uppercase drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)]">{title}</h2>
+        <button onClick={onBack} className="font-display text-xs tracking-[0.25em] text-stone-300 uppercase hover:text-amber-200">
           ‹ Back
         </button>
       </div>
-      <div className="border border-stone-800 bg-stone-950/80 p-4 backdrop-blur">{children}</div>
+      <div className="relative border border-amber-700/40 bg-stone-950/80 p-4 shadow-[0_10px_40px_rgba(0,0,0,0.6)] backdrop-blur-sm">
+        {/* Gilt corners. */}
+        {["top-0 left-0 border-t border-l", "top-0 right-0 border-t border-r", "bottom-0 left-0 border-b border-l", "bottom-0 right-0 border-b border-r"].map((c) => (
+          <span key={c} aria-hidden className={`pointer-events-none absolute h-3 w-3 border-amber-400/80 ${c}`} />
+        ))}
+        {children}
+      </div>
     </div>
   );
 }
 
 function Key({ children }: { children: React.ReactNode }) {
-  return <span className="mx-1 rounded-sm border border-stone-600 px-1.5 py-0.5 text-stone-300">{children}</span>;
+  return <span className="mx-1 rounded-sm border border-stone-500/70 bg-stone-950/50 px-1.5 py-px text-stone-200 not-italic">{children}</span>;
 }

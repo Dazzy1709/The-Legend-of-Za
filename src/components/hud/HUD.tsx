@@ -1,50 +1,37 @@
 // src/components/hud/HUD.tsx
-import type { PlayerState, WeaponKind } from "../../types";
-import { STRAINS } from "../../content/items/strains";
-import { ItemIcon } from "../shared/ItemIcon";
+import { useEffect, useRef, useState } from "react";
+import type { PlayerState } from "../../types";
 import { LevelBadge, XpBar } from "./LevelBits";
-import { BuffList, StaminaBar } from "./StatusMeters";
+import { ArmourBar, BuffList, HealthBar, LeapBar, StaminaBar } from "./StatusMeters";
 import type { GameEngine } from "../../babylon/core/GameEngine";
 import type { ProgressionSnapshot } from "../../babylon/progression/Progression";
+import { tapHandlers } from "../controls/tap";
 
 interface HUDProps {
   player: PlayerState;
-  equippedWeapon: WeaponKind | null;
-  /** Weapons the player has; the others show locked. */
-  ownedWeapons: WeaponKind[];
+  /** A Zombies run: its own gold shows (ZombiesHud) — the story's is hidden. */
+  hideGold?: boolean;
   onOpenInventory: () => void;
-  /** Replaces the old onOpenWeaponWheel — selection now lives directly in the side dock below, so there's nothing to "open" anymore. Same handler a weapon-wheel onSelect would have called. */
-  onSelectWeapon: (weapon: WeaponKind) => void;
-  /** Same handler a weapon-wheel onUnequip would have called. */
-  onUnequipWeapon: () => void;
-  /** Consumes one of the given strain from inventory and applies its heal — the same slot the old weapon wheel would have listed a consumable item under. */
-  onUseHealingLeaf: (strainId: string) => void;
   /** Level, XP and weapon levels (null until the engine has started). */
   progression: ProgressionSnapshot | null;
   /** For the stamina bar and buff timers, which change every frame. */
   engineRef: React.MutableRefObject<GameEngine | null>;
   /** Opens the pause menu. */
   onOpenMenu: () => void;
+  /** Opens the challenges board (to look — they're claimed at a Stoners Hall). */
+  onOpenChallenges: () => void;
+  /** Finished challenges waiting to be claimed (a badge on the 🏆). */
+  challengesReady: number;
+  /** Touch screens: the top right's boxes sit in a row a little below the minimap. */
+  touch?: boolean;
 }
 
-interface WeaponSlot {
-  kind: WeaponKind;
-  label: string;
-  icon: string;
-  key: string;
-}
+// Slim and quiet, after Dark Souls and in the main menu's carved capitals: no heavy plates — a faint veil behind what has to be read,
+// hairline frames, thin bars.
+/** One of the standalone boxes at the top right (gold, Bag, challenges, menu). */
+const BOX = "med-plate font-display pointer-events-auto relative flex items-center justify-center text-amber-100/90 transition-colors hover:border-amber-200 hover:text-amber-200";
 
-const WEAPON_SLOTS: WeaponSlot[] = [
-  { kind: "sword", label: "Sword", icon: "🗡️", key: "1" },
-  { kind: "pickaxe", label: "Pickaxe", icon: "⛏️", key: "2" },
-  { kind: "gun", label: "Gun", icon: "🔫", key: "3" },
-];
-
-const PLATE = "border border-amber-900/50 bg-stone-950/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_4px_16px_rgba(0,0,0,0.55)]";
-
-export function HUD({ player, equippedWeapon, ownedWeapons, onOpenInventory, onSelectWeapon, onUnequipWeapon, onUseHealingLeaf, progression, engineRef, onOpenMenu }: HUDProps) {
-  const hpPct = Math.round((player.hp / player.maxHp) * 100);
-
+export function HUD({ player, hideGold = false, onOpenInventory, progression, engineRef, onOpenMenu, onOpenChallenges, challengesReady, touch = false }: HUDProps) {
   return (
     <>
       {/* Floating status plates — sit over the game view rather than pushing
@@ -52,140 +39,98 @@ export function HUD({ player, equippedWeapon, ownedWeapons, onOpenInventory, onS
           as an overlay on top of it. The wrapper is click-through
           (pointer-events-none); only the plates themselves need clicks. */}
       <div className="pointer-events-none fixed inset-x-0 top-0 z-10 flex items-start justify-between gap-2 p-3 sm:gap-3 sm:p-4 compact:p-2!">
-        <div className={`pointer-events-auto flex min-w-0 flex-col gap-1.5 rounded-md px-3.5 py-2.5 compact:gap-1! compact:px-2.5! compact:py-1.5! ${PLATE}`}>
-          <span className="truncate font-serif text-sm text-amber-200 sm:text-base">{player.name}</span>
-          <div className="flex items-center gap-2.5">
+        {/* On touch screens (compact) it's pared down to the bars and level — no name or labels — and lets the world show through. */}
+        <div className="med-plate pointer-events-auto flex min-w-0 flex-col gap-1.5 py-2.5 pr-4 pl-3.5 compact:gap-1! compact:py-1.5! compact:pr-2.5! compact:pl-2!">
+          <span className="font-display truncate border-b border-amber-300/25 pb-1 text-xs tracking-[0.22em] text-amber-100/90 uppercase drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] sm:text-sm compact:hidden!">
+            <span className="mr-1.5 text-amber-300/80">{"\u269C\uFE0E"}</span>
+            {player.name}
+          </span>
+          <div className="flex items-center gap-2.5 compact:gap-1.5!">
             {/* Level, in a round badge right beside the health bar. */}
-            {progression && <LevelBadge level={progression.level} size="md" tone="player" title={`Level ${progression.level}`} />}
+            {progression && (
+              <LevelBadge level={progression.level} size="md" tone="player" title={`Level ${progression.level}`} className="h-12! w-11! text-base! compact:h-7! compact:w-6! compact:text-[10px]!" />
+            )}
             <div className="flex flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <div className="relative h-3 w-28 overflow-hidden rounded-sm border border-black/40 bg-stone-900 sm:w-40 compact:h-2.5! compact:w-28!">
-                  <div
-                    className="h-full bg-linear-to-b from-rose-500 via-rose-600 to-rose-800 transition-all duration-300"
-                    style={{ width: `${hpPct}%` }}
-                  />
-                  <div className="absolute inset-x-0 top-0 h-px bg-white/10" />
-                </div>
-                <span className="text-[10px] text-stone-400 tabular-nums sm:text-xs">
-                  {player.hp}/{player.maxHp}
-                </span>
-              </div>
-              {/* XP toward the next level, right under the health bar. */}
-              {progression && <XpBar xp={progression.xp} xpToNext={progression.xpToNext} showText className="w-28 sm:w-40 compact:w-28!" />}
+              <HealthBar engineRef={engineRef} hp={player.hp} maxHp={player.maxHp} />
+              {/* The armour (shield) bar, right under the health bar — what the guard can take. */}
+              <ArmourBar engineRef={engineRef} />
+              {/* XP toward the next level, under the health and armour. */}
+              {progression && <XpBar xp={progression.xp} xpToNext={progression.xpToNext} showText className="w-40 sm:w-60 compact:w-24!" textClassName="compact:text-[8px]!" />}
             </div>
           </div>
           {/* Sprint stamina (cardio), under the level, health and XP. */}
           <StaminaBar engineRef={engineRef} />
+          <LeapBar engineRef={engineRef} />
           <BuffList engineRef={engineRef} />
         </div>
 
-        <div className={`pointer-events-auto flex shrink-0 items-center gap-3 rounded-md px-3.5 py-2.5 compact:gap-2! compact:px-2.5! compact:py-1.5! ${PLATE}`}>
-          <span className="flex items-center gap-1 text-xs tabular-nums text-amber-300 sm:text-sm">
-            <span aria-hidden>◆</span>
-            {player.gold}
-          </span>
+        {/* Gold, Bag, challenges and menu: each its own box. On touch screens a small row a little below the minimap (see GameScreen: 0.62 of its size on a phone, 0.8 on a tablet). */}
+        <div
+          className={
+            touch
+              ? "pointer-events-none fixed top-[8.25rem] right-[calc(0.5rem+var(--magic-slot,0px))] flex items-center gap-1 [@media(min-height:600px)]:top-[10.75rem]"
+              : "pointer-events-none flex shrink-0 items-center gap-1.5 compact:gap-1!"
+          }
+        >
+          {!hideGold && <GoldTally gold={player.gold} touch={touch} />}
           <button
-            onClick={onOpenInventory}
-            className="rounded-md border border-stone-700/60 bg-stone-800 px-2.5 py-1.5 text-xs text-stone-200 transition-colors hover:bg-stone-700 sm:text-sm"
+            {...tapHandlers(onOpenInventory)}
+            className={`${BOX} tracking-[0.2em] uppercase ${touch ? "min-h-9 px-2.5 text-[10px]" : "px-2.5 py-1.5 text-[11px] sm:text-xs compact:px-2! compact:py-1!"}`}
           >
-            Bag
+            Bag{!touch && <span className="ml-1.5 text-[9px] text-stone-400">I</span>}
           </button>
           <button
-            onClick={onOpenMenu}
+            {...tapHandlers(onOpenChallenges)}
+            title="Challenges"
+            aria-label={`Challenges${challengesReady ? `, ${challengesReady} ready to claim` : ""}`}
+            className={`${BOX} ${touch ? "min-h-9 min-w-9 px-2 text-sm" : "px-2.5 py-1.5 text-xs sm:text-sm compact:px-2! compact:py-1!"}`}
+          >
+            <span className="med-mark">🏆</span>
+            {challengesReady > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 flex h-4 min-w-4 rotate-0 items-center justify-center border border-amber-200/60 bg-amber-600 px-1 font-sans text-[9px] font-bold text-stone-950">
+                {challengesReady}
+              </span>
+            )}
+          </button>
+          <button
+            {...tapHandlers(onOpenMenu)}
             title="Menu & settings (Esc)"
             aria-label="Menu and settings"
-            className="rounded-md border border-stone-700/60 bg-stone-800 px-2.5 py-1.5 text-xs text-stone-200 transition-colors hover:bg-stone-700 sm:text-sm"
+            className={`${BOX} ${touch ? "min-h-9 min-w-9 px-2 text-sm" : "px-2.5 py-1.5 text-xs sm:text-sm compact:px-2! compact:py-1!"}`}
           >
             ⚙
           </button>
         </div>
       </div>
-
-      {/* Weapon dock — always visible along the right edge instead of a
-          separate wheel overlay you had to open. Tapping the equipped
-          slot again unequips, mirroring the wheel's own center "Unequip"
-          button. */}
-      {/* On touch screens (and short ones) it's a row instead, above the action buttons. */}
-      <div className="pointer-events-none fixed right-3 top-[42%] z-10 flex -translate-y-1/2 flex-col items-end gap-2 sm:right-4 sm:gap-2.5 compact:top-auto! compact:right-2! compact:bottom-[5.25rem]! compact:translate-y-0! compact:flex-row! compact:gap-1.5!">
-        {WEAPON_SLOTS.map((slot) => {
-          const isEquipped = equippedWeapon === slot.kind;
-          const owned = ownedWeapons.includes(slot.kind);
-          const weapon = owned ? progression?.weapons[slot.kind] : undefined;
-          return (
-            // Each weapon: its level in a round badge beside it, its XP bar underneath.
-            <div key={slot.kind} className="flex items-center gap-1.5">
-              {weapon && <LevelBadge level={weapon.level} title={`${slot.label} — level ${weapon.level}, ${weapon.damage} damage`} />}
-              <div className="flex flex-col items-center gap-1">
-                <button
-                  onClick={() => (isEquipped ? onUnequipWeapon() : onSelectWeapon(slot.kind))}
-                  title={owned ? `${slot.label} (${slot.key})${weapon ? ` — level ${weapon.level}, ${weapon.damage} damage` : ""}` : `${slot.label} — not owned yet (Weapons Store)`}
-                  className={`group pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-md border-2 transition-all sm:h-14 sm:w-14 compact:h-10! compact:w-10! ${
-                    isEquipped
-                      ? "border-amber-400 bg-amber-700/90 text-stone-950 shadow-[0_0_14px_rgba(251,191,36,0.45)]"
-                      : owned
-                        ? "border-stone-700/70 bg-stone-950/85 text-stone-200 hover:border-amber-700/70 hover:bg-stone-900"
-                        : "border-stone-800/70 bg-stone-950/70 text-stone-200"
-                  }`}
-                >
-                  <span className={`text-lg leading-none sm:text-xl ${owned ? "" : "opacity-30 grayscale"}`}>{slot.icon}</span>
-                  {!owned && <span className="pointer-events-none absolute bottom-0.5 right-1 text-[10px]">🔒</span>}
-                  <span className={`pointer-events-none absolute left-1 top-0.5 text-[8px] ${isEquipped ? "text-stone-900/70" : "text-stone-500"}`}>
-                    {slot.key}
-                  </span>
-                </button>
-                {weapon && <XpBar xp={weapon.xp} xpToNext={weapon.xpToNext} tone="weapon" className="w-12 sm:w-14 compact:w-10!" />}
-              </div>
-            </div>
-          );
-        })}
-        <button
-          onClick={onUnequipWeapon}
-          title="Unequip"
-          className={`pointer-events-auto ml-auto flex h-12 w-12 items-center justify-center rounded-md border-2 text-xs transition-all sm:h-14 sm:w-14 compact:h-10! compact:w-10! compact:self-start! ${
-            equippedWeapon === null
-              ? "border-amber-400 bg-amber-700/90 text-stone-950 shadow-[0_0_14px_rgba(251,191,36,0.45)]"
-              : "border-stone-700/70 bg-stone-950/85 text-stone-400 hover:border-stone-500 hover:text-stone-200"
-          }`}
-        >
-          ✋
-        </button>
-      </div>
-
-      {/* Healing leaves — left edge, mirroring the weapon dock's own
-          style on the right. "Keep the 3 leaves on the side, but make
-          these the 3 first items in the inventory" — this reads
-          directly off the front of the player's own inventory array
-          now, not a fixed list, so reordering items in the Satchel
-          (InventoryPanel) changes what shows here too. Each slot shows
-          how many of that item the player actually has and disables
-          itself at 0, rather than letting a click silently do
-          nothing. */}
-      {/* On touch screens (and short ones) they're a row under the player's plate, clear of the joystick. */}
-      <div className="pointer-events-none fixed left-3 top-1/2 z-10 flex -translate-y-1/2 flex-col gap-2 sm:left-4 sm:gap-2.5 compact:top-[7.25rem]! compact:left-2! compact:translate-y-0! compact:flex-row! compact:gap-2.5!">
-        {player.inventory.slice(0, 3).map((entry) => {
-          const strain = STRAINS[entry.strainId];
-          if (!strain) return null;
-          const disabled = entry.quantity <= 0;
-          return (
-            <button
-              key={entry.strainId}
-              onClick={() => !disabled && onUseHealingLeaf(entry.strainId)}
-              disabled={disabled}
-              title={strain.effect.kind === "heal" ? `${strain.name} (heals ${strain.effect.amount})` : strain.name}
-              className={`group pointer-events-auto relative flex h-12 w-12 flex-col items-center justify-center rounded-md border-2 transition-all sm:h-14 sm:w-14 compact:h-10! compact:w-10! ${
-                disabled
-                  ? "cursor-not-allowed border-stone-800/60 bg-stone-950/60 text-stone-600"
-                  : "border-emerald-700/70 bg-stone-950/85 text-stone-200 hover:border-emerald-400 hover:bg-emerald-950/40"
-              }`}
-            >
-              <ItemIcon strainId={entry.strainId} size={30} className={disabled ? "opacity-40" : ""} />
-              <span className="pointer-events-none absolute -right-2 -top-1 rounded-full border border-black/40 bg-emerald-800 px-1 text-[9px] text-emerald-100 sm:-right-2.5">
-                {entry.quantity}
-              </span>
-            </button>
-          );
-        })}
-      </div>
     </>
+  );
+}
+
+/**
+ * His gold, as a Zombies run shows its own (ZombiesHud): a big gold figure in the display face with GOLD under it, and each change
+ * popping up beside it (+ in gold, − in red) and fading — but where the story's gold has always been, by the Bag.
+ */
+function GoldTally({ gold, touch }: { gold: number; touch: boolean }) {
+  const [delta, setDelta] = useState<{ amount: number; key: number } | null>(null);
+  const last = useRef<number | null>(null);
+  useEffect(() => {
+    const was = last.current;
+    last.current = gold;
+    if (was !== null && gold !== was) setDelta({ amount: gold - was, key: performance.now() });
+  }, [gold]);
+  return (
+    <span className={`relative flex flex-col items-end leading-none ${touch ? "mr-1" : "mr-1.5"}`}>
+      {delta && (
+        <span
+          key={delta.key}
+          className={`absolute top-full right-0 mt-1 font-display text-xs tabular-nums [animation:gold-pop_900ms_ease-out_forwards] ${delta.amount > 0 ? "text-amber-200" : "text-red-300"}`}
+        >
+          {delta.amount > 0 ? "+" : ""}
+          {delta.amount}
+        </span>
+      )}
+      <span className={`font-display font-bold tracking-wide text-amber-300 tabular-nums [text-shadow:0_2px_6px_rgba(0,0,0,0.9)] ${touch ? "text-lg" : "text-2xl"}`}>{gold.toLocaleString()}</span>
+      <span className="mt-0.5 text-[8px] tracking-[0.3em] text-amber-100/70 uppercase">Gold</span>
+    </span>
   );
 }

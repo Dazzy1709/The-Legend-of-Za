@@ -1,5 +1,5 @@
 // src/components/overlays/MissionPassed.tsx
-// "MISSION PASSED" at the end of a chapter: a soft band fades in across
+// "CHAPTER COMPLETE" at the end of a chapter: a soft band fades in across
 // the middle of the screen, the title eases in and the chapter's rewards
 // follow, then it all fades away. Silent, and nothing flashes or slams. It
 // shows for MISSION_PASSED_MS, and the story waits for it before moving
@@ -21,10 +21,7 @@ export function MissionPassed({ info }: { info: MissionPassedInfo }) {
   const gold = useCountUp(info.gold, 900, 1300);
 
   return (
-    <div
-      className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center"
-      style={{ animation: `mission-fade ${MISSION_PASSED_MS}ms ease-in-out forwards` }}
-    >
+    <div className="pointer-events-none fixed inset-0 z-40 flex items-center justify-center" style={{ animation: `mission-fade ${MISSION_PASSED_MS}ms ease-in-out forwards` }}>
       <div className="absolute inset-x-0 top-1/2 h-40 -translate-y-1/2 bg-gradient-to-r from-transparent via-black/45 to-transparent" />
 
       <div className="relative flex flex-col items-center text-center">
@@ -39,7 +36,7 @@ export function MissionPassed({ info }: { info: MissionPassedInfo }) {
               filter: "drop-shadow(0 2px 0 #1c1203) drop-shadow(0 0 12px rgba(251,191,36,0.3))",
             }}
           >
-            Mission Passed
+            Chapter Complete
           </p>
         </div>
         <div className="[animation:mission-rise_900ms_cubic-bezier(0.22,1,0.36,1)_600ms_both]">

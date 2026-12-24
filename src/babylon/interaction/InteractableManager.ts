@@ -10,7 +10,9 @@ import type { WorldPosition } from "../../types";
 import type { EventBridge } from "../core/EventBridge";
 import { sampleTerrainHeight } from "../world/TerrainBuilder";
 
-export type InteractableKind = "safeHouse" | "vehicle";
+/** "story": something a mission asks you to use — a notice board, a chest, a cage door. */
+/** "zombies": the Zombies runs' Mystery Box, Workbench and Cauldron (see survival/ZombiesProps). */
+export type InteractableKind = "safeHouse" | "vehicle" | "story" | "chest" | "survival" | "skull" | "zombies" | "ground";
 
 export interface Interactable {
   id: string;
@@ -22,18 +24,21 @@ export interface Interactable {
   radius: number;
   /** The floating diamond over the spot (default true) — off for things with their own label. */
   showMarker?: boolean;
+  /** A second thing to do with it, on G ("Press G to {alt}") — the Mystery Box's weapon, shared. */
+  alt?: string;
 }
 
 export interface NearbyInteractable {
   id: string;
   label: string;
   action: string;
+  alt?: string;
 }
 
 const MARKER_HEIGHT = 1.6;
 
 export class InteractableManager {
-  private entries: { def: Interactable; groundY: number; marker: Mesh; available: boolean }[] = [];
+  private entries: { def: Interactable; groundY: number; marker: Mesh | null; available: boolean }[] = [];
   private markerMat: StandardMaterial;
   private nearbyId: string | null = null;
   private enabled = true;
@@ -45,7 +50,7 @@ export class InteractableManager {
     private getPlayerPosition: () => Vector3,
     private bridge: EventBridge,
     /** True while something else (an NPC to talk to) has E. */
-    private isBlocked: () => boolean
+    private isBlocked: () => boolean,
   ) {
     this.markerMat = new StandardMaterial("interactable-marker-mat", scene);
     this.markerMat.diffuseColor = Color3.Black();
@@ -56,19 +61,32 @@ export class InteractableManager {
     for (const def of interactables) this.add(scene, def);
 
     scene.onKeyboardObservable.add((kbInfo) => {
-      if (kbInfo.type === KeyboardEventTypes.KEYDOWN && kbInfo.event.key.toLowerCase() === "e") this.triggerInteract();
+      if (kbInfo.type !== KeyboardEventTypes.KEYDOWN) return;
+      const key = kbInfo.event.key.toLowerCase();
+      if (key === "e") this.triggerInteract();
+      else if (key === "g") this.triggerAlt();
     });
   }
 
   add(scene: Scene, def: Interactable) {
     const groundY = sampleTerrainHeight(def.position.x, def.position.z);
-    // A small glowing diamond floating over the spot, like the NPC talk markers.
-    const marker = MeshBuilder.CreatePolyhedron(`interactable-marker-${def.id}`, { type: 1, size: 0.16 }, scene);
-    marker.material = this.markerMat;
-    marker.isPickable = false;
-    marker.isVisible = def.showMarker !== false;
-    marker.position.set(def.position.x, groundY + MARKER_HEIGHT, def.position.z);
+    // A small glowing diamond floating over the spot, like the NPC talk markers (none for things with their own look).
+    let marker: Mesh | null = null;
+    if (def.showMarker !== false) {
+      marker = MeshBuilder.CreatePolyhedron(`interactable-marker-${def.id}`, { type: 1, size: 0.16 }, scene);
+      marker.material = this.markerMat;
+      marker.isPickable = false;
+      marker.position.set(def.position.x, groundY + MARKER_HEIGHT, def.position.z);
+    }
     this.entries.push({ def: { ...def, position: { ...def.position } }, groundY, marker, available: true });
+  }
+
+  /** Takes one away (a story object that's done with). */
+  remove(id: string) {
+    const i = this.entries.findIndex((e) => e.def.id === id);
+    if (i < 0) return;
+    this.entries[i].marker?.dispose();
+    this.entries.splice(i, 1);
   }
 
   /** For things that move (a parked vehicle). */
@@ -78,8 +96,20 @@ export class InteractableManager {
     entry.def.position.x = x;
     entry.def.position.z = z;
     entry.groundY = sampleTerrainHeight(x, z);
-    entry.marker.position.x = x;
-    entry.marker.position.z = z;
+    if (entry.marker) {
+      entry.marker.position.x = x;
+      entry.marker.position.z = z;
+    }
+  }
+
+  /** What it says now (the Mystery Box: spin it, take it, share it...) — the prompt follows at once if it's the one in range. */
+  setPrompt(id: string, label: string, action: string, alt?: string) {
+    const entry = this.entries.find((e) => e.def.id === id);
+    if (!entry || (entry.def.label === label && entry.def.action === action && entry.def.alt === alt)) return;
+    entry.def.label = label;
+    entry.def.action = action;
+    entry.def.alt = alt;
+    if (this.nearbyId === id) this.bridge.emit("interactableNearby", { id, label, action, alt });
   }
 
   /** An unavailable one can't be used and gives no prompt (a vehicle someone is riding). */
@@ -103,6 +133,13 @@ export class InteractableManager {
     if (entry) this.bridge.emit("interactableUsed", { id: entry.def.id, kind: entry.def.kind });
   }
 
+  /** Its second use (G, or the touch prompt's second button), if it has one. */
+  triggerAlt() {
+    if (!this.enabled || !this.nearbyId || this.isBlocked()) return;
+    const entry = this.entries.find((e) => e.def.id === this.nearbyId);
+    if (entry?.def.alt) this.bridge.emit("interactableAlt", { id: entry.def.id, kind: entry.def.kind });
+  }
+
   update(dt: number) {
     this.elapsed += dt;
     const pos = this.getPlayerPosition();
@@ -114,6 +151,7 @@ export class InteractableManager {
         closest = def;
         closestDist = d;
       }
+      if (!marker) continue;
       marker.rotation.y += dt * 1.6;
       marker.position.y = groundY + MARKER_HEIGHT + Math.sin(this.elapsed * 2.2) * 0.1;
     }
@@ -121,7 +159,7 @@ export class InteractableManager {
     const id = closest && !this.isBlocked() ? closest.id : null;
     if (id !== this.nearbyId) {
       this.nearbyId = id;
-      this.bridge.emit("interactableNearby", closest && id ? { id, label: closest.label, action: closest.action } : null);
+      this.bridge.emit("interactableNearby", closest && id ? { id, label: closest.label, action: closest.action, alt: closest.alt } : null);
     }
   }
 }

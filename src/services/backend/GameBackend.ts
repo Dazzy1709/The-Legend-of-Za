@@ -25,6 +25,10 @@ export interface GameBackend {
   exportData(): Promise<ExportResponse>;
   /** Permanently deletes the logged-in account and all its data; needs the password again. Logs out. */
   deleteAccount(password: string): Promise<void>;
+  /** Playing offline: the server can't be reached, so the account's save is kept on this device till it can be (online backend only). */
+  readonly offline?: boolean;
+  /** Multiplayer (online only): the session token and the API's base, for the friends routes and the realtime socket. */
+  readonly multiplayer?: { token(): string | null; apiBase: string };
 }
 
 /** A failure worth showing to the player ("That username is taken."). */

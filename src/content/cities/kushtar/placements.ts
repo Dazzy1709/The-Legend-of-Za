@@ -1,84 +1,43 @@
 // src/content/cities/kushtar/placements.ts
-// Hand-placed landmarks for the 3D world. The bulk of the city (regular
+// Hand-placed landmarks for the capital. The bulk of the city (regular
 // blocks, streets/sidewalks, park squares, lamp posts) and the outskirts
 // homesteads are generated procedurally by CityBuilder — this file only
 // lists things that need to be *specific*: named NPCs, the palace, and
-// notable market stalls/homes from the story.
+// notable market stalls/homes from the story. (The player's home is in
+// Splifford — content/cities/splifford.)
 
 import type { BuildingPlacement, NPCPlacement, WorldPosition } from "../../../types";
-import type { SafeHousePlacement } from "../cityTypes";
 
-/** The plaza center — where the player starts, and respawns after dying (until saving is added). */
+/** The plaza center. */
 export const PLAZA_SPAWN: WorldPosition = { x: 0, z: 5 };
 
-/**
- * The player's own house, in the Adelsviertel just north-west of the
- * plaza. Its door faces the street at z = 25 (facingYaw = PI turns the
- * front to -Z); `door` is the spot on the sidewalk in front of it.
- */
-const SAFE_HOUSE_BUILDING: BuildingPlacement = {
-  id: "safe-house",
-  position: { x: -37.5, z: 39 },
-  width: 9,
-  depth: 8,
-  height: 5,
-  colorHex: "#d9c7a3",
-  facingYaw: Math.PI,
-};
-
-export const SAFE_HOUSES: SafeHousePlacement[] = [
-  {
-    id: "safe-house",
-    name: "Safe House",
-    building: SAFE_HOUSE_BUILDING,
-    door: { x: -37.5, z: 32.4 },
-    // The house plus a yard on its east side, where the Budmobile is parked.
-    property: { minX: -43, maxX: -26, minZ: 32, maxZ: 44 },
-    // Beside the house, nose toward the street (yaw PI faces -Z).
-    parking: { x: -29.5, z: 38, yaw: Math.PI },
-  },
-];
-
-/** Where Snoop waits at the market (cutscenes frame him here too). */
-export const SNOOP_SPOT: WorldPosition = { x: -11.5, z: 9 };
+/** Story spots in the capital, for missions and cutscenes. */
+export const KUSHTAR_SPOTS = {
+  plaza: { x: 0, z: 5 },
+  noticeBoard: { x: -6, z: -9 },
+  westGate: { x: -239, z: 0 },
+  westGateOutside: { x: -257, z: 0 },
+  southGate: { x: 0, z: -239 },
+  southGateOutside: { x: 0, z: -259 },
+  palaceBalcony: { x: 32.5, z: 15.8 },
+  library: { x: 28.5, z: -25.5 },
+  olafAlley: { x: -28, z: 14 },
+  emilyHome: { x: -14, z: 42 },
+  lakeCottage: { x: 14, z: -120.5 },
+} satisfies Record<string, WorldPosition>;
 
 export const NPC_PLACEMENTS: NPCPlacement[] = [
   {
-    id: "snoop",
-    name: "Snoop Cordozar",
-    title: "Guard's Son",
-    dialogueTreeId: "snoop-intro",
-    position: SNOOP_SPOT, // out in front of the market stall, facing the plaza — not inside it
-    colorHex: "#38bdf8",
-    skin: "men",
-  },
-  {
-    id: "mary-jane",
-    name: "Mary Jane",
-    title: "Maid's Daughter",
-    dialogueTreeId: "mary-jane-intro",
-    position: { x: 15, z: -11 },
-    colorHex: "#fb7185",
-    skin: "women",
-  },
-  {
-    id: "kenny-mousse",
-    name: "Kenny Mousse",
-    title: "Grower's Son",
-    dialogueTreeId: "kenny-mousse-intro",
-    position: { x: -35, z: 5 }, // moved from {28, 14} — that spot sat close enough to the healing shop's door (45, 26) that it read as "Kenny is the apothecary," since he was the nearest interactable thing to it
-    colorHex: "#8a9a6a",
-    skin: "men",
-  },
-  {
-    id: "steven-jungleboy",
-    name: "Steven Jungleboy",
-    title: "Local Farmhand",
-    dialogueTreeId: "steven-jungleboy-intro",
-    position: { x: 14, z: -28 },
-    colorHex: "#6a8a4a",
-    skin: "men",
-    accessory: "bandana",
+    // The queen — only in the world when the story brings her out (the lake cottage, Chapter Five).
+    id: "chantal",
+    name: "Chantal El Hashish",
+    title: "The Queen",
+    dialogueTreeId: "c5-chantal",
+    position: { x: 14, z: -121.5 },
+    yaw: Math.PI,
+    colorHex: "#a855f7",
+    skin: "warriorFemale",
+    hiddenByDefault: true,
   },
   {
     id: "emily-cookies",
@@ -115,39 +74,70 @@ export const NPC_PLACEMENTS: NPCPlacement[] = [
     dialogueTreeId: "bobby-johnson-intro",
     position: { x: 42, z: -14 },
     colorHex: "#c9a84a",
-    skin: "warriorMale",
+    skin: "ogbobbyjohnson",
     accessory: "sunglasses",
   },
   {
-    // The healing shop — placed in Handelsviertel (the trade district,
-    // bearing ~60deg from the crowd generation calls in GameEngine.ts),
-    // handled as a special NPC id rather than a whole separate
-    // proximity/interaction system, since NPCManager already has one
-    // that works. dialogueTreeId is a real, unused-but-valid ID here —
-    // App.tsx's handleInteract intercepts this specific id and opens
-    // the shop panel instead of ever calling talkToNpc with it, so this
-    // string is never actually looked up.
-    id: "healing-shop",
-    name: "Kushtar Apothecary",
-    title: "Healing Leaves",
-    dialogueTreeId: "healing-shop-unused",
-    // The shop's front door — just in front of the building's street-facing
-    // facade (see the "healing-shop" BUILDINGS entry below), on the
-    // sidewalk side of the street at z=25.
-    position: { x: 62.5, z: 31.6 },
-    colorHex: "#34d399",
+    // The Headshop's door (see the "weapons-store" building) — handled
+    // like the healing shop: GameScreen opens the store instead of a dialogue.
+    id: "weapons-store",
+    name: "Headshop",
+    title: "Arms & Armour",
+    dialogueTreeId: "weapons-store-unused",
+    position: { x: 62.5, z: -85.3 }, // (in the shop, behind its counter — the building's front is at z −84.2)
+    yaw: 0,
+    colorHex: "#b91c1c",
+    skin: "warriorMale",
+  },
+  {
+    // The Stoners Hall' keeper, before its porch steps (see the "feats-hall"
+    // building): GameScreen opens the challenges board instead of a dialogue.
+    id: "feats-hall",
+    name: "Keeper of the Hall",
+    title: "Challenges & Rewards",
+    dialogueTreeId: "feats-hall-unused",
+    position: { x: -37.5, z: 28.1 },
+    colorHex: "#a855f7",
+    skin: "wizard",
+  },
+  {
+    id: "customer-support",
+    name: "Customer Support",
+    title: "We Buy Weapons & Buds",
+    dialogueTreeId: "customer-support-unused",
+    position: { x: 62.5, z: 32.6 },
+    colorHex: "#0f766e",
     skin: "seller",
   },
   {
-    // The Weapons Store's door (see the "weapons-store" building) — handled
-    // like the healing shop: GameScreen opens the store instead of a dialogue.
-    id: "weapons-store",
-    name: "Weapons Store",
-    title: "Arms & Armour",
-    dialogueTreeId: "weapons-store-unused",
-    position: { x: 88, z: 31.4 },
-    colorHex: "#b91c1c",
+    // The Waffenschmied, at his forge's door (see the "waffenschmied" building): GameScreen opens the smithy instead of a dialogue.
+    id: "waffenschmied",
+    name: "Kushtar Waffenschmied",
+    title: "Weapon Upgrades",
+    dialogueTreeId: "waffenschmied-unused",
+    position: { x: -37.5, z: -82.4 },
+    colorHex: "#ea580c",
+    skin: "adam",
+  },
+  {
+    // The Werkstatt's mechanic, at its door (see the "werkstatt" building): GameScreen opens the Werkstatt instead of a dialogue.
+    id: "werkstatt",
+    name: "Kushtar Werkstatt",
+    title: "Budmobile Upgrades",
+    dialogueTreeId: "werkstatt-unused",
+    position: { x: -87.5, z: -106.4 },
+    colorHex: "#64748b",
     skin: "warriorMale",
+  },
+  {
+    // The Coffeeshop's barista, at its door (see the "coffee-shop" building): GameScreen rests the player to full instead of a dialogue.
+    id: "coffee-shop",
+    name: "Kushtar Coffeeshop",
+    title: "Rest & Recover",
+    dialogueTreeId: "coffee-shop-unused",
+    position: { x: 112.5, z: 81.6 },
+    colorHex: "#b45309",
+    skin: "seller",
   },
 ];
 
@@ -156,16 +146,14 @@ export const NPC_PLACEMENTS: NPCPlacement[] = [
 export const BUILDINGS: BuildingPlacement[] = [
   {
     id: "palace-gate",
-    // Off the avenue entirely now (was x=0, sitting exactly on the
-    // widened avenue centerline) — offset to the side so its footprint
-    // clears the road + sidewalk, while staying close enough to the
-    // plaza along the northern approach to read as fronting it.
-    position: { x: 18, z: 30 },
-    width: 24,
-    depth: 11,
-    height: 13,
-    colorHex: "#8a7654",
-    archetype: "royal", // CityBuilder still special-cases this specific id for the bespoke Bundestag-style treatment (columns, pediment, dome, garden)
+    // The royal castle, in the middle of the plaza (content/cities/kushtar/plan's CASTLE — CityBuilder.buildCastle): its gatehouse
+    // toward the plaza's south square where the palace's porch was, so the story's scenes before it are where they always were.
+    position: { x: 32.5, z: 40 },
+    width: 43,
+    depth: 47,
+    height: 31,
+    colorHex: "#e3d6b8",
+    archetype: "royal",
   },
   {
     id: "rathaus-hall",
@@ -182,10 +170,12 @@ export const BUILDINGS: BuildingPlacement[] = [
   {
     id: "ancient-library",
     // Southeast of the plaza, same clearance reasoning as the Rathaus above (hypot ~43).
-    position: { x: 25, z: -35 },
-    width: 18,
-    depth: 16,
-    height: 9,
+    // After the palace the biggest building in Eladoria: its doors toward the
+    // plaza (porch front at z -25.3, where it always was), west side behind the south avenue's sidewalk.
+    position: { x: 28.5, z: -43.5 },
+    width: 32,
+    depth: 30,
+    height: 20,
     colorHex: "#8a8a94",
     archetype: "royal", // CityBuilder special-cases this id for the bespoke reading-hall-dome treatment (buildLibrary)
   },
@@ -208,10 +198,9 @@ export const BUILDINGS: BuildingPlacement[] = [
     archetype: "shop",
   },
   {
-    // The healing shop ("gas shop") — built bespoke by CityBuilder.buildHealingShop.
-    // In Handelsviertel, its door turned (facingYaw = PI) toward the street
-    // at z=25; NPC_PLACEMENTS' "healing-shop" entry is the spot in front of it.
-    id: "healing-shop",
+    // Customer Support, in what was the Budshop (the buds are the dealers' now — content/cities/dealers) on Handelsviertel's street, door
+    // south onto it (built by CityBuilder.buildCustomerSupport; its door's the "customer-support" spot among the NPCs).
+    id: "customer-support",
     position: { x: 62.5, z: 39 },
     width: 11,
     depth: 9.5,
@@ -221,26 +210,74 @@ export const BUILDINGS: BuildingPlacement[] = [
     facingYaw: Math.PI,
   },
   {
-    // The Weapons Store, one block east of the healing shop on the same
-    // Handelsviertel street, door toward it (built by CityBuilder.buildWeaponsStore).
+    // The Headshop, in the Handwerksviertel south of the plaza, door north onto the street (the user's headshop model, its sign out front — see CityBuilder.buildModelBuilding).
     id: "weapons-store",
-    position: { x: 88, z: 39 },
-    width: 12,
-    depth: 10,
+    position: { x: 62.5, z: -89 },
+    width: 12.5,
+    depth: 9.6,
     height: 7,
     colorHex: "#57534e",
     archetype: "shop",
+    model: "headshop",
+    facingYaw: 0,
+  },
+  {
+    // The Waffenschmied's forge, in the Handwerksviertel across the south avenue from the Headshop, door north onto the street (CityBuilder.buildSmithy).
+    id: "waffenschmied",
+    position: { x: -37.5, z: -89 },
+    width: 9,
+    depth: 9,
+    height: 6,
+    colorHex: "#57534e",
+    archetype: "shop",
+    facingYaw: 0,
+  },
+  {
+    // The Stoners Hall — where challenges are claimed (built by CityBuilder.buildFeatsHall): in the Adelsviertel, north-west of the plaza,
+    // its porch toward the street at z=25 (Districts' ADEL_HALL_SQUARE keeps its block in the quarter).
+    id: "feats-hall",
+    // (Bigger since 2026-11-11 — 16 × 13 × 11, was 13 × 10 × 8 — grown back from the street: its front wall stays at z=34.)
+    position: { x: -37.5, z: 40.5 },
+    width: 16,
+    depth: 13,
+    height: 11,
+    colorHex: "#eee8dc",
+    archetype: "royal",
     facingYaw: Math.PI,
   },
-  SAFE_HOUSE_BUILDING,
-  { id: "cordozar-home", position: { x: -80, z: 30 }, width: 6, depth: 5.5, height: 4, colorHex: "#6b7a4e" },
-  { id: "quiet-house", position: { x: 80, z: 62 }, // was z: 30 — moved a block north, it stood in front of the Weapons Store
-    width: 5.5, depth: 5.5, height: 4, colorHex: "#5c6b46" },
-  { id: "lake-cottage", position: { x: 14, z: -82 }, width: 5.5, depth: 5, height: 3.6, colorHex: "#7a6a52" },
+  {
+    // The Werkstatt — the Budmobile's upgrades, and calling it (built by CityBuilder.buildWerkstatt): at the Handwerksviertel's far side,
+    // south-west, its door north onto the street.
+    id: "werkstatt",
+    position: { x: -87.5, z: -114 },
+    width: 14,
+    depth: 10,
+    height: 7,
+    colorHex: "#5b4636",
+    archetype: "shop",
+    facingYaw: 0,
+  },
+  {
+    // The Coffeeshop — rest to full health (built by CityBuilder.buildCoffeeshop): deep in the Handelsviertel, north-east, its door
+    // south onto the street.
+    id: "coffee-shop",
+    position: { x: 112.5, z: 88 },
+    width: 10,
+    depth: 7.4,
+    height: 6.3,
+    colorHex: "#6b4423",
+    archetype: "shop",
+    model: "coffeeshop", // (the user's coffeeshop model, a wooden sign by its door — see CityBuilder.buildModelBuilding)
+    facingYaw: Math.PI,
+  },
+  { id: "cookies-house", position: { x: -14, z: 50 }, width: 8, depth: 7, height: 6, colorHex: "#d6c3a5", archetype: "village", facingYaw: Math.PI },
+  {
+    id: "quiet-house",
+    position: { x: 80, z: 62 }, // was z: 30 — moved a block north, it stood in front of the Headshop
+    width: 5.5,
+    depth: 5.5,
+    height: 4,
+    colorHex: "#5c6b46",
+  },
+  { id: "lake-cottage", position: { x: 14, z: -126 }, width: 5.5, depth: 5, height: 3.6, colorHex: "#7a6a52" },
 ];
-
-// A small still-water feature in the outskirts south of the city,
-// purely visual — see GameEngine.buildLake(). Kept clear of homesteads by
-// the exclusion check in CityBuilder.generateOutskirtsHomesteads.
-export const LAKE_CENTER = { x: 0, z: -95 };
-export const LAKE_RADIUS = 13;

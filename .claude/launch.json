@@ -31,7 +31,7 @@
       "runtimeExecutable": "sh",
       "runtimeArgs": [
         "-c",
-        "ZAZA_API_PORT=8797 ZAZA_DATA_DIR=/private/tmp/claude-501/zaza-test-data npm run dev -- --port 5197 --strictPort"
+        "ZAZA_API_PORT=8797 ZAZA_DATA_DIR=/private/tmp/claude-501/zaza-test-data ZAZA_ALLOWED_ORIGINS=http://localhost:5197 npm run dev -- --port 5197 --strictPort"
       ],
       "port": 5197
     }

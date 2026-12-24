@@ -10,13 +10,7 @@ function ctx2d(texture: DynamicTexture): CanvasRenderingContext2D {
   return texture.getContext() as unknown as CanvasRenderingContext2D;
 }
 
-function speckle(
-  ctx: CanvasRenderingContext2D,
-  size: number,
-  base: string,
-  variants: string[],
-  count: number
-) {
+function speckle(ctx: CanvasRenderingContext2D, size: number, base: string, variants: string[], count: number) {
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, size, size);
   for (let i = 0; i < count; i++) {
@@ -30,14 +24,7 @@ function speckle(
   }
 }
 
-function makeTexture(
-  scene: Scene,
-  name: string,
-  size: number,
-  draw: (ctx: CanvasRenderingContext2D) => void,
-  uScale = 8,
-  vScale = 8
-): Texture {
+function makeTexture(scene: Scene, name: string, size: number, draw: (ctx: CanvasRenderingContext2D) => void, uScale = 8, vScale = 8): Texture {
   const tex = new DynamicTexture(name, { width: size, height: size }, scene, true);
   draw(ctx2d(tex));
   tex.update();
@@ -73,15 +60,7 @@ function seededRandom(seed: number, i: number): number {
  */
 export type FacadeStyle = "timber" | "stone" | "plaster";
 
-export function createFacadePair(
-  scene: Scene,
-  baseHex: string,
-  cols: number,
-  rows: number,
-  seed: number,
-  litChance = 0.45,
-  style: FacadeStyle = "timber"
-): { diffuse: Texture; emissive: Texture } {
+export function createFacadePair(scene: Scene, baseHex: string, cols: number, rows: number, seed: number, litChance = 0.45, style: FacadeStyle = "timber"): { diffuse: Texture; emissive: Texture } {
   const lit: boolean[] = [];
   for (let i = 0; i < cols * rows; i++) lit.push(seededRandom(seed, i) > 1 - litChance);
 
@@ -180,7 +159,7 @@ export function createFacadePair(
       drawWindows(ctx, "#f6d999", "#2a2f3a");
     },
     1,
-    1
+    1,
   );
 
   const emissive = makeTexture(
@@ -193,7 +172,7 @@ export function createFacadePair(
       drawWindows(ctx, "#ffdd88", null);
     },
     1,
-    1
+    1,
   );
 
   return { diffuse, emissive };
@@ -203,21 +182,33 @@ export function createWaterTexture(scene: Scene): Texture {
   return makeTexture(
     scene,
     "waterTex",
-    128,
+    256,
     (ctx) => {
       ctx.fillStyle = "#1c4c63";
-      ctx.fillRect(0, 0, 128, 128);
-      ctx.strokeStyle = "rgba(255,255,255,0.15)";
-      for (let i = 0; i < 14; i++) {
-        ctx.beginPath();
-        const y = (i / 14) * 128 + Math.sin(i) * 4;
-        ctx.moveTo(0, y);
-        ctx.bezierCurveTo(32, y + 6, 96, y - 6, 128, y);
-        ctx.stroke();
+      ctx.fillRect(0, 0, 256, 256);
+      // Glints on the current: many short, fine strokes along the flow (u), scattered and of every brightness, so as the water
+      // drifts they come and go here and there rather than running in long lines. (Drawn a tile over too where they cross its
+      // edge, so it repeats without a seam.)
+      let seed = 7;
+      const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      ctx.lineCap = "round";
+      for (let i = 0; i < 90; i++) {
+        const x = rand() * 256;
+        const y = rand() * 256;
+        const len = 6 + rand() * 16;
+        const bow = (rand() - 0.5) * 2;
+        ctx.strokeStyle = `rgba(255,255,255,${(0.05 + rand() * rand() * 0.22).toFixed(3)})`;
+        ctx.lineWidth = 0.6 + rand() * 0.6;
+        for (const ox of [0, x + len > 256 ? -256 : 0]) {
+          ctx.beginPath();
+          ctx.moveTo(x + ox, y);
+          ctx.quadraticCurveTo(x + ox + len / 2, y + bow, x + ox + len, y);
+          ctx.stroke();
+        }
       }
     },
     6,
-    6
+    6,
   );
 }
 
@@ -267,22 +258,48 @@ export function createTalkableMarkerTexture(scene: Scene): Texture {
  * particle at a tiny on-screen size, not tiled across a surface) with
  * uScale/vScale left at 1 — a particle texture should never repeat.
  */
+/** A soft round snowflake, for the snowfall round Ganjagrad. */
+export function createSnowflakeTexture(scene: Scene): Texture {
+  const tex = makeTexture(
+    scene,
+    "snowflakeTex",
+    32,
+    (ctx) => {
+      ctx.clearRect(0, 0, 32, 32);
+      const gradient = ctx.createRadialGradient(16, 16, 0, 16, 16, 15);
+      gradient.addColorStop(0, "rgba(255, 255, 255, 1)");
+      gradient.addColorStop(0.45, "rgba(250, 252, 255, 0.85)");
+      gradient.addColorStop(1, "rgba(240, 245, 255, 0)");
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, 32, 32);
+    },
+    1,
+    1,
+  );
+  tex.hasAlpha = true;
+  return tex;
+}
+
 export function createRaindropTexture(scene: Scene): Texture {
   const tex = makeTexture(
     scene,
     "raindropTex",
     32,
     (ctx) => {
+      // A thin streak, soft at its sides and fading at both ends (the particle's quad is drawn long and narrow — see the rain's scale).
       ctx.clearRect(0, 0, 32, 32);
-      const gradient = ctx.createLinearGradient(0, 0, 0, 32);
-      gradient.addColorStop(0, "rgba(210, 225, 235, 0)");
-      gradient.addColorStop(0.5, "rgba(210, 225, 235, 0.65)");
-      gradient.addColorStop(1, "rgba(210, 225, 235, 0)");
-      ctx.fillStyle = gradient;
-      ctx.fillRect(13, 0, 6, 32);
+      for (let y = 0; y < 32; y++) {
+        const along = Math.sin((Math.PI * (y + 0.5)) / 32);
+        const across = ctx.createLinearGradient(0, 0, 32, 0);
+        across.addColorStop(0, "rgba(215, 228, 238, 0)");
+        across.addColorStop(0.5, `rgba(215, 228, 238, ${(0.55 * along).toFixed(3)})`);
+        across.addColorStop(1, "rgba(215, 228, 238, 0)");
+        ctx.fillStyle = across;
+        ctx.fillRect(0, y, 32, 1);
+      }
     },
     1,
-    1
+    1,
   );
   // makeTexture() doesn't set this itself (most of its other callers are
   // opaque surface textures that don't need it) — without it explicitly
@@ -348,7 +365,7 @@ export function createCloudTexture(scene: Scene): Texture {
       }
     },
     3,
-    3
+    3,
   );
   tex.hasAlpha = true;
   return tex;
@@ -364,12 +381,7 @@ export function createCloudTexture(scene: Scene): Texture {
  * `cellWidth`/`cellHeight` must match what the SpriteManager built from
  * this atlas is configured with.
  */
-export function createNameLabelAtlas(
-  scene: Scene,
-  names: string[],
-  cellWidth: number,
-  cellHeight: number
-): Texture {
+export function createNameLabelAtlas(scene: Scene, names: string[], cellWidth: number, cellHeight: number): Texture {
   // A single row (was a roughly-square multi-row grid) — the actual,
   // confirmed cause of "npc naming conventions are all messed up": the
   // reported mismatch pattern (seller's label showing wizard's model,
@@ -419,13 +431,7 @@ export function createNameLabelAtlas(
  * (Stadtschild) — the same texture generator with different text/size,
  * rather than two near-duplicate functions.
  */
-export function createSignTexture(
-  scene: Scene,
-  title: string,
-  subtitle: string | null,
-  widthPx = 512,
-  heightPx = 256
-): Texture {
+export function createSignTexture(scene: Scene, title: string, subtitle: string | null, widthPx = 512, heightPx = 256): Texture {
   const tex = new DynamicTexture("signTexture", { width: widthPx, height: heightPx }, scene, true);
   const ctx = ctx2d(tex);
 
@@ -482,6 +488,84 @@ export function createSignTexture(
   return tex;
 }
 /**
+ * The names on the arrow-shaped way signs between the towns, one cell per
+ * name stacked top to bottom (cell k spans v from 1-(k+1)/n to 1-k/n):
+ * dark letters on pale weathered paint. One texture for every sign in the
+ * country, so they all draw together.
+ */
+export function createWaySignAtlas(scene: Scene, names: string[], cellWidth = 512, cellHeight = 64): Texture {
+  const tex = new DynamicTexture("waySignAtlas", { width: cellWidth, height: cellHeight * names.length }, scene, true);
+  const ctx = ctx2d(tex);
+  names.forEach((name, k) => {
+    const y = k * cellHeight;
+    ctx.fillStyle = "#e4d6b4";
+    ctx.fillRect(0, y, cellWidth, cellHeight);
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = ["#d6c59e", "#ece0c4", "#cdb98f"][i % 3];
+      ctx.fillRect(Math.random() * cellWidth, y + Math.random() * cellHeight, 2 + Math.random() * 10, 1);
+    }
+    ctx.strokeStyle = "rgba(60, 40, 20, 0.6)";
+    ctx.lineWidth = 4;
+    ctx.strokeRect(4, y + 4, cellWidth - 8, cellHeight - 8);
+    ctx.fillStyle = "#2a1a0e";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.font = `bold ${Math.floor(cellHeight * 0.62)}px serif`;
+    ctx.fillText(name.toUpperCase(), cellWidth / 2, y + cellHeight / 2 + 2);
+  });
+  tex.update();
+  return tex;
+}
+
+/**
+ * The great name board over a town's gate: dark oak with a gilt border and
+ * the name in big gilt capitals, the town's motto small beneath — wide
+ * (4:1) and high-contrast, so it reads from far down the road.
+ */
+export function createGateSignTexture(scene: Scene, title: string, subtitle: string, widthPx = 1024, heightPx = 256): Texture {
+  const tex = new DynamicTexture("gateSignTexture", { width: widthPx, height: heightPx }, scene, true);
+  const ctx = ctx2d(tex);
+  ctx.fillStyle = "#3a2516";
+  ctx.fillRect(0, 0, widthPx, heightPx);
+  speckle(ctx, widthPx, "#3a2516", ["#2f1e12", "#45301d", "#34211a"], 1600);
+  // Board seams.
+  ctx.strokeStyle = "rgba(0,0,0,0.35)";
+  ctx.lineWidth = 3;
+  for (const y of [heightPx / 3, (heightPx * 2) / 3]) {
+    ctx.beginPath();
+    ctx.moveTo(8, y);
+    ctx.lineTo(widthPx - 8, y);
+    ctx.stroke();
+  }
+  // A gilt double border.
+  ctx.strokeStyle = "#d9a441";
+  ctx.lineWidth = 9;
+  ctx.strokeRect(12, 12, widthPx - 24, heightPx - 24);
+  ctx.lineWidth = 3;
+  ctx.strokeRect(28, 28, widthPx - 56, heightPx - 56);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const name = title.toUpperCase();
+  let size = Math.floor(heightPx * 0.46);
+  ctx.font = `bold ${size}px serif`;
+  while (ctx.measureText(name).width > widthPx * 0.86 && size > 20) {
+    size -= 4;
+    ctx.font = `bold ${size}px serif`;
+  }
+  const titleY = heightPx * 0.43;
+  ctx.lineWidth = 8;
+  ctx.strokeStyle = "rgba(0,0,0,0.55)";
+  ctx.strokeText(name, widthPx / 2, titleY + 3);
+  ctx.fillStyle = "#f2c35a";
+  ctx.fillText(name, widthPx / 2, titleY);
+  ctx.font = `italic ${Math.floor(heightPx * 0.13)}px serif`;
+  ctx.fillStyle = "#e8d5a8";
+  ctx.fillText(subtitle, widthPx / 2, heightPx * 0.78);
+  tex.update();
+  return tex;
+}
+
+/**
  * A shop signboard's own texture — dark storefront-sign background with
  * white text, rather than reusing createSignTexture's light wood panel
  * (which was reported as making shop sign text hard to see; light text
@@ -489,7 +573,18 @@ export function createSignTexture(
  * function's own district/city-sign use, where dark text already has
  * good contrast against the same background).
  */
-export function createShopSignTexture(scene: Scene, title: string, widthPx = 512, heightPx = 224): Texture {
+/** What each main shop's sign says under its name — in a few words, what's done or got there. */
+export const SHOP_TAGLINES: Record<string, string> = {
+  HEADSHOP: "Weapons, staffs & ammo",
+  BUDSHOP: "Healing strains & buffs",
+  COFFEESHOP: "Rest up — full health & breath",
+  WAFFENSCHMIED: "Upgrade & awaken your weapons",
+  "CUSTOMER SUPPORT": "We buy weapons & buds",
+  WERKSTATT: "Budmobile upgrades & repairs",
+  "STONERS HALL": "Claim your feats & rewards",
+};
+
+export function createShopSignTexture(scene: Scene, title: string, widthPx = 512, heightPx = 224, subtitle: string | null = SHOP_TAGLINES[title] ?? null): Texture {
   const tex = new DynamicTexture("shopSignTexture", { width: widthPx, height: heightPx }, scene, true);
   const ctx = ctx2d(tex);
 
@@ -506,13 +601,81 @@ export function createShopSignTexture(scene: Scene, title: string, widthPx = 512
 
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.font = `bold ${Math.floor(heightPx * 0.26)}px serif`;
+  // The name — raised a little when a line under it says what the shop's for.
+  const titleY = subtitle ? heightPx * 0.42 : heightPx / 2;
+  // (A long name's made to fit its board, not cut off at its edges.)
+  let titleSize = Math.floor(heightPx * 0.26);
+  ctx.font = `bold ${titleSize}px serif`;
+  while (ctx.measureText(title).width > widthPx * 0.9 && titleSize > 14) ctx.font = `bold ${--titleSize}px serif`;
   ctx.lineWidth = 3;
   ctx.strokeStyle = "rgba(0,0,0,0.6)";
-  ctx.strokeText(title, widthPx / 2, heightPx / 2);
+  ctx.strokeText(title, widthPx / 2, titleY);
   ctx.fillStyle = "#ffffff";
-  ctx.fillText(title, widthPx / 2, heightPx / 2);
+  ctx.fillText(title, widthPx / 2, titleY);
+  if (subtitle) {
+    let size = Math.floor(heightPx * 0.11);
+    ctx.font = `italic ${size}px serif`;
+    while (ctx.measureText(subtitle).width > widthPx * 0.84 && size > 10) ctx.font = `italic ${--size}px serif`;
+    ctx.fillStyle = "rgba(240, 214, 160, 0.95)";
+    ctx.fillText(subtitle, widthPx / 2, heightPx * 0.7);
+  }
 
+  tex.update();
+  return tex;
+}
+
+/**
+ * The Coffeeshop's emblem, for the round sign hung out over its street: a steaming cup on its saucer, cream on a deep red ground in a
+ * brass ring — round (clear outside the ring), the same from either side.
+ */
+export function createCafeEmblemTexture(scene: Scene, size = 256): Texture {
+  const tex = new DynamicTexture("cafeEmblemTexture", { width: size, height: size }, scene, true);
+  const ctx = ctx2d(tex);
+  const c = size / 2;
+  ctx.clearRect(0, 0, size, size);
+  // The brass ring, and the board inside it.
+  ctx.beginPath();
+  ctx.arc(c, c, c - 2, 0, Math.PI * 2);
+  ctx.fillStyle = "#c9953f";
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.86, 0, Math.PI * 2);
+  ctx.fillStyle = "#5a1410";
+  ctx.fill();
+  ctx.lineWidth = size * 0.012;
+  ctx.strokeStyle = "rgba(240, 214, 160, 0.55)";
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.8, 0, Math.PI * 2);
+  ctx.stroke();
+  const cream = "#f2e6c8";
+  // The saucer, the cup (a bowl, wider at its rim) and its handle.
+  ctx.fillStyle = cream;
+  ctx.beginPath();
+  ctx.ellipse(c, size * 0.7, size * 0.27, size * 0.045, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(size * 0.3, size * 0.44);
+  ctx.lineTo(size * 0.66, size * 0.44);
+  ctx.quadraticCurveTo(size * 0.65, size * 0.66, size * 0.53, size * 0.67);
+  ctx.lineTo(size * 0.43, size * 0.67);
+  ctx.quadraticCurveTo(size * 0.31, size * 0.66, size * 0.3, size * 0.44);
+  ctx.fill();
+  ctx.lineWidth = size * 0.035;
+  ctx.strokeStyle = cream;
+  ctx.beginPath();
+  ctx.ellipse(size * 0.67, size * 0.53, size * 0.06, size * 0.055, 0, -Math.PI / 2, Math.PI / 2);
+  ctx.stroke();
+  // Steam: three soft curls rising off it.
+  ctx.lineWidth = size * 0.022;
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(242, 230, 200, 0.85)";
+  for (const x of [0.4, 0.48, 0.56]) {
+    ctx.beginPath();
+    ctx.moveTo(size * x, size * 0.39);
+    ctx.bezierCurveTo(size * (x - 0.04), size * 0.33, size * (x + 0.04), size * 0.28, size * x, size * 0.22);
+    ctx.stroke();
+  }
+  tex.hasAlpha = true;
   tex.update();
   return tex;
 }
@@ -529,20 +692,6 @@ export function createSunDiscTexture(scene: Scene, size = 256): Texture {
   gradient.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, size, size);
-  tex.update();
-  return tex;
-}
-
-/** A damage number rendered onto a transparent square — used as a floating damage-number plane's own opacity map (paired with an emissive-colored material so the text itself reads as the material's own emissive color, not this texture's). */
-export function createDamageNumberTexture(scene: Scene, text: string, size = 128): Texture {
-  const tex = new DynamicTexture("damageNumberTexture", { width: size, height: size }, scene, true);
-  const ctx = ctx2d(tex);
-  ctx.clearRect(0, 0, size, size);
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `bold ${Math.floor(size * 0.42)}px sans-serif`;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillText(text, size / 2, size / 2);
   tex.update();
   return tex;
 }

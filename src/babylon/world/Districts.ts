@@ -42,7 +42,10 @@ export interface DistrictDef {
 }
 
 /** Any point within this radius of the plaza is Adelsviertel, at any bearing — a full ring, not a wedge. */
-export const ADEL_RING_OUTER_RADIUS = 40; // was 55 — brings the three outer Bezirke noticeably closer to the plaza/each other, "feel a bit more closer and tighter together"
+export const ADEL_RING_OUTER_RADIUS = 98; // (round the castle and its plaza — the old town; see content/cities/kushtar/plan's kushtarQuarter, which agrees)
+/** The noble quarter's middle: the castle's plaza, a little off the city's centre. */
+const ADEL_CENTRE = { x: 12, z: 12 };
+
 
 export const DISTRICTS: DistrictDef[] = [
   {
@@ -50,8 +53,8 @@ export const DISTRICTS: DistrictDef[] = [
     name: "Adelsviertel",
     bearingDeg: 0, // unused for ring placement — see ADEL_RING_OUTER_RADIUS
     palette: ["#8a8a94", "#6f6f7a", "#7d7d88", "#5c5c66"],
-    heightBase: 6.2, // noticeably taller than the outer districts — the noble quarter should read as grander even from a distance
-    heightRange: 4.2,
+    heightBase: 4.2, // noticeably taller than the outer districts — the noble quarter should read as grander even from a distance
+    heightRange: 5.2,
     roofTessellation: 6,
     windowLitChance: 0.32,
     pavementTint: new Color3(0.88, 0.9, 0.96),
@@ -63,8 +66,8 @@ export const DISTRICTS: DistrictDef[] = [
     name: "Handelsviertel",
     bearingDeg: 60,
     palette: ["#a8763e", "#c98a4b", "#95765a", "#b98a4f"],
-    heightBase: 3.0,
-    heightRange: 2.0,
+    heightBase: 2.4,
+    heightRange: 3.6,
     roofTessellation: 4,
     windowLitChance: 0.62,
     pavementTint: new Color3(0.98, 0.85, 0.62),
@@ -76,8 +79,8 @@ export const DISTRICTS: DistrictDef[] = [
     name: "Handwerksviertel",
     bearingDeg: 180,
     palette: ["#7a5a4a", "#6a4f42", "#8a6a52", "#5c4a3d"],
-    heightBase: 2.4,
-    heightRange: 1.2,
+    heightBase: 2.0,
+    heightRange: 2.8,
     roofTessellation: 4,
     windowLitChance: 0.42,
     pavementTint: new Color3(0.85, 0.76, 0.66),
@@ -89,8 +92,8 @@ export const DISTRICTS: DistrictDef[] = [
     name: "Bauernviertel",
     bearingDeg: 300,
     palette: ["#6b7a4e", "#5c6b46", "#7a8a5a", "#59683f"],
-    heightBase: 3.4, // scaled up from 2 — "every house should be bigger than the average house, like a farm"; see FARM_SIZE_SCALE in CityBuilder for the matching width/depth scale-up
-    heightRange: 1.6,
+    heightBase: 2.5, // scaled up from 2 — "every house should be bigger than the average house, like a farm"; see FARM_SIZE_SCALE in CityBuilder for the matching width/depth scale-up
+    heightRange: 2.4,
     roofTessellation: 4,
     windowLitChance: 0.22,
     pavementTint: new Color3(0.78, 0.9, 0.8),
@@ -130,7 +133,7 @@ function nearestOuterDistrict(x: number, z: number): DistrictDef {
 
 /** The single district this point belongs to — Adelsviertel if within the ring, otherwise whichever outer wedge's bearing it's closest to. */
 export function nearestDistrict(x: number, z: number): DistrictDef {
-  if (Math.hypot(x, z) <= ADEL_RING_OUTER_RADIUS) return DISTRICTS[0];
+  if (Math.hypot(x - ADEL_CENTRE.x, z - ADEL_CENTRE.z) < ADEL_RING_OUTER_RADIUS) return DISTRICTS[0];
   return nearestOuterDistrict(x, z);
 }
 
@@ -144,7 +147,7 @@ export function nearestDistrict(x: number, z: number): DistrictDef {
  * did.
  */
 export function blendedPavementTint(x: number, z: number): Color3 {
-  const dist = Math.hypot(x, z);
+  const dist = Math.hypot(x - ADEL_CENTRE.x, z - ADEL_CENTRE.z);
 
   // Angular blend among the three outer districts (unchanged mechanism).
   const b = bearingDeg(x, z);
@@ -160,22 +163,14 @@ export function blendedPavementTint(x: number, z: number): Color3 {
     bl += d.pavementTint.b * weight;
     totalWeight += weight;
   }
-  const outerBlend =
-    totalWeight > 0 ? new Color3(r / totalWeight, g / totalWeight, bl / totalWeight) : new Color3(0.7, 0.7, 0.7);
+  const outerBlend = totalWeight > 0 ? new Color3(r / totalWeight, g / totalWeight, bl / totalWeight) : new Color3(0.7, 0.7, 0.7);
 
   // Radial blend of the ring against that outer blend, over an 8-unit
   // transition band centered on the ring boundary.
   const transitionBand = 8;
-  const ringWeight = Math.max(
-    0,
-    Math.min(1, (ADEL_RING_OUTER_RADIUS + transitionBand / 2 - dist) / transitionBand)
-  );
+  const ringWeight = Math.max(0, Math.min(1, (ADEL_RING_OUTER_RADIUS + transitionBand / 2 - dist) / transitionBand));
   const adel = DISTRICTS[0].pavementTint;
-  return new Color3(
-    adel.r * ringWeight + outerBlend.r * (1 - ringWeight),
-    adel.g * ringWeight + outerBlend.g * (1 - ringWeight),
-    adel.b * ringWeight + outerBlend.b * (1 - ringWeight)
-  );
+  return new Color3(adel.r * ringWeight + outerBlend.r * (1 - ringWeight), adel.g * ringWeight + outerBlend.g * (1 - ringWeight), adel.b * ringWeight + outerBlend.b * (1 - ringWeight));
 }
 
 /** Picks one archetype for a district, weighted by its archetypeWeights, using a 0-1 seed value the caller already has (keeps building placement fully deterministic). */

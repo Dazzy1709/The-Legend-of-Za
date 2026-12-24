@@ -1,0 +1,10 @@
+# Netlify response headers (copied into dist/ by the build).
+# The game's files — scripts, textures, models, sounds — are cached: for an
+# hour no request is made at all, and after that the cached copy is still
+# used straight away while a fresh one is fetched in the background. Without
+# this, every start re-checks hundreds of files one by one (slow on a phone).
+# index.html is left alone (always fresh), so a new deploy is picked up at once.
+/assets/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=2592000
+/ktx2/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=2592000

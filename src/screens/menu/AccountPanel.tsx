@@ -48,7 +48,8 @@ export function AccountPanel({ backend, user, onLogOut, onAccountDeleted }: Acco
     }
   };
 
-  const row = "border border-stone-700 px-3 py-2.5 text-left text-sm font-bold tracking-widest text-stone-200 uppercase transition-colors hover:border-amber-500 hover:bg-stone-800";
+  const row =
+    "font-display border border-stone-600/70 bg-stone-950/50 px-3 py-2.5 text-left text-sm tracking-[0.18em] text-stone-200 uppercase transition-colors hover:border-amber-400/80 hover:text-amber-100";
 
   return (
     <div className="flex flex-col gap-2">

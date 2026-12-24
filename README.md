@@ -9,6 +9,16 @@ npm run dev
 
 `npm run dev` starts the game (http://localhost:5173) and the game backend (`server/`, on port 8787) together. You start at the main menu, sign up or log in, and your progress saves to your account. To keep accounts and saves on the device instead, put `VITE_BACKEND=local` in `.env.local` (see `.env.example`).
 
+## Multiplayer
+
+Multiplayer (co-op Zombies for up to 4, friends, parties, invites, leaderboards, achievements) runs on the same Node backend, over a WebSocket at `/api/ws`. It works with `npm run dev` out of the box. To put it online:
+
+- The backend must run on an always-on Node host (a VPS, Fly.io, Render, Railway…) behind HTTPS, so the socket is `wss://`. A static host such as Netlify can serve the game's files but not the realtime server.
+- Build the game with the server backend (`npm run build`, not `build:static`) and point it at that host (`VITE_API_URL`, see `.env.example`).
+- Set `ZAZA_ALLOWED_ORIGINS` on the server to the game's exact origin(s) — sockets from any other site are refused.
+
+The static build (`build:static`, accounts on the device) shows Multiplayer as "Online only".
+
 Security, privacy and the App Store checklist are in [SECURITY.md](SECURITY.md). The privacy policy is in [PRIVACY.md](PRIVACY.md).
 
 ## Project structure

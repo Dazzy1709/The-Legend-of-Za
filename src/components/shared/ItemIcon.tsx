@@ -1,10 +1,16 @@
 // src/components/shared/ItemIcon.tsx
 // One small drawn image per item (strain), used everywhere an item is
-// shown: the Satchel, the side dock, the Apothecary and the combat picker.
+// shown: the Satchel, the side dock, the Budshop and the combat picker.
 // Plain inline SVG, so there are no image files to load and each icon
 // scales cleanly to whatever slot size it's drawn at.
+//
+// Each carries a badge in its corner saying what it does — the same
+// badge for the same kind of effect, read straight from the strain's
+// effect (content/items/strains.ts): a red cross heals, a heart heals
+// over time, a sword is attack, a grey shield defence, a blue bubble
+// the shield, chevrons agility, a star magic.
 
-import type { ReactElement } from "react";
+import { BADGE_INFO, effectBadge, type EffectBadge } from "../../content/items/effectBadge";
 
 interface ItemIconProps {
   strainId: string;
@@ -16,25 +22,21 @@ interface ItemIconProps {
 interface LeafStyle {
   fill: string;
   vein: string;
-  /** Leaflet width relative to its length — indica is broad, sativa slender. */
+  /** Leaflet width relative to its length — an indica's broad, a sativa's slender. */
   breadth: number;
   /** Number of leaflets (odd). */
   leaflets: 5 | 7 | 9;
-  accent?: "star" | "frost" | "crown" | "wisps" | "strength" | "shield" | "bolt" | "heart";
 }
 
 const LEAF_STYLES: Record<string, LeafStyle> = {
-  indica: { fill: "#16a34a", vein: "#bbf7d0", breadth: 0.36, leaflets: 7 },
-  sativa: { fill: "#84cc16", vein: "#ecfccb", breadth: 0.2, leaflets: 9 },
-  ogKush: { fill: "#15803d", vein: "#fde68a", breadth: 0.32, leaflets: 7, accent: "crown" },
-  blueDream: { fill: "#0ea5e9", vein: "#e0f2fe", breadth: 0.3, leaflets: 7 },
-  northernLights: { fill: "#0891b2", vein: "#cffafe", breadth: 0.28, leaflets: 7, accent: "star" },
-  kush: { fill: "#b45309", vein: "#fef3c7", breadth: 0.34, leaflets: 5, accent: "frost" },
-  haze: { fill: "#65a30d", vein: "#f7fee7", breadth: 0.22, leaflets: 7, accent: "wisps" },
-  gorillaGlue: { fill: "#4d7c0f", vein: "#d9f99d", breadth: 0.4, leaflets: 7, accent: "strength" },
-  whiteWidow: { fill: "#6b8f71", vein: "#ffffff", breadth: 0.3, leaflets: 7, accent: "shield" },
-  durbanPoison: { fill: "#a3e635", vein: "#ecfccb", breadth: 0.2, leaflets: 9, accent: "bolt" },
-  granddaddyPurple: { fill: "#7e22ce", vein: "#f3e8ff", breadth: 0.36, leaflets: 7, accent: "heart" },
+  ogKush: { fill: "#15803d", vein: "#fde68a", breadth: 0.32, leaflets: 7 },
+  weddingCake: { fill: "#db2777", vein: "#fce7f3", breadth: 0.34, leaflets: 7 },
+  gorillaGlue: { fill: "#4d7c0f", vein: "#d9f99d", breadth: 0.4, leaflets: 7 },
+  whiteWidow: { fill: "#6b8f71", vein: "#ffffff", breadth: 0.3, leaflets: 7 },
+  durbanPoison: { fill: "#a3e635", vein: "#ecfccb", breadth: 0.2, leaflets: 9 },
+  ironHaze: { fill: "#64748b", vein: "#bae6fd", breadth: 0.3, leaflets: 7 },
+  sourDiesel: { fill: "#d97706", vein: "#fef3c7", breadth: 0.26, leaflets: 9 },
+  granddaddyPurple: { fill: "#7e22ce", vein: "#f5d0fe", breadth: 0.34, leaflets: 7 },
 };
 
 /** A fan of leaflets radiating from a stem, longest in the middle. */
@@ -65,84 +67,45 @@ function Leaf({ style }: { style: LeafStyle }) {
           <line x1={baseX} y1={baseY} x2={baseX} y2={baseY - length * 0.85} stroke={style.vein} strokeWidth={0.45} opacity={0.8} />
         </g>
       ))}
-      {style.accent === "star" && (
-        <path d="M26 3 L27 6 L30 6.5 L27.5 8.3 L28.3 11.3 L26 9.6 L23.7 11.3 L24.5 8.3 L22 6.5 L25 6 Z" fill="#e0f2fe" />
-      )}
-      {style.accent === "crown" && (
-        <path d="M21 8 L22 3.5 L24.5 6 L26 3 L27.5 6 L30 3.5 L31 8 Z" fill="#facc15" stroke="#854d0e" strokeWidth={0.5} />
-      )}
-      {style.accent === "frost" &&
-        [
-          [10, 9],
-          [21, 7],
-          [13, 15],
-          [19, 13],
-          [16, 6],
-        ].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={0.9} fill="#fffbeb" opacity={0.9} />)}
-      {/* Stat-buff strains get a small badge for the stat they boost. */}
-      {style.accent === "strength" && <path d="M22 4 h7 v3 h-2 v3 h-3 v-3 h-2 Z" fill="#fca5a5" stroke="#7f1d1d" strokeWidth={0.5} />}
-      {style.accent === "shield" && <path d="M26 3 L30.5 4.5 V8 Q30.5 11 26 12.5 Q21.5 11 21.5 8 V4.5 Z" fill="#cbd5e1" stroke="#334155" strokeWidth={0.6} />}
-      {style.accent === "bolt" && <path d="M27 2 L23 8 H26 L24.5 13 L29.5 6.5 H26.5 Z" fill="#fde047" stroke="#854d0e" strokeWidth={0.5} />}
-      {style.accent === "heart" && <path d="M26 12 C 20 8, 21.5 3, 26 5.8 C 30.5 3, 32 8, 26 12 Z" fill="#fb7185" stroke="#881337" strokeWidth={0.5} />}
-      {style.accent === "wisps" && (
-        <path
-          d="M24 12 C 27 10, 23 7, 26 5 M27.5 13 C 30.5 11, 26.5 8, 29.5 6"
-          fill="none"
-          stroke="#e2e8f0"
-          strokeWidth={0.9}
-          strokeLinecap="round"
-          opacity={0.85}
-        />
-      )}
     </g>
   );
 }
 
-function VapePen() {
-  return (
-    <g transform="rotate(-35 16 16)">
-      <rect x="13" y="3" width="6" height="5" rx="2" fill="#1f2937" />
-      <rect x="12.5" y="7.5" width="7" height="20" rx="2.5" fill="#94a3b8" stroke="#334155" strokeWidth={0.8} />
-      <rect x="12.5" y="10" width="7" height="5" fill="#64748b" />
-      <circle cx="16" cy="23.5" r="1.3" fill="#34d399" />
-    </g>
-  );
-}
-
-function Hash() {
+/** A round badge in the icon's top-right corner with the effect's sign in white. */
+function Badge({ kind }: { kind: EffectBadge }) {
   return (
     <g>
-      <path d="M5 13 L16 8 L27 13 L16 18 Z" fill="#b45309" />
-      <path d="M5 13 L16 18 L16 26 L5 21 Z" fill="#78350f" />
-      <path d="M27 13 L16 18 L16 26 L27 21 Z" fill="#92400e" />
-      <path d="M12 12.6 L16 11 L20 12.6 L16 14.4 Z" fill="none" stroke="#fde68a" strokeWidth={0.8} opacity={0.75} />
+      <circle cx={25} cy={7} r={6.4} fill={BADGE_INFO[kind].color} stroke="#0c0a09" strokeWidth={1} />
+      {kind === "heal" && <path d="M23.6 3.6 h2.8 v2 h2 v2.8 h-2 v2 h-2.8 v-2 h-2 v-2.8 h2 Z" fill="#fff" />}
+      {kind === "regen" && <path d="M25 10.6 C 20.6 7.6, 21.8 3.6, 25 5.6 C 28.2 3.6, 29.4 7.6, 25 10.6 Z" fill="#fff" />}
+      {kind === "attack" && (
+        <g stroke="#fff" strokeWidth={1.3} strokeLinecap="round">
+          <line x1={22} y1={10} x2={28} y2={4} />
+          <line x1={21.8} y1={7.6} x2={24.4} y2={10.2} />
+        </g>
+      )}
+      {kind === "defense" && <path d="M25 2.9 L28.6 4.1 V6.8 Q28.6 9.4 25 10.9 Q21.4 9.4 21.4 6.8 V4.1 Z" fill="#fff" />}
+      {kind === "shield" && (
+        <g fill="none" stroke="#fff" strokeWidth={1.1}>
+          <circle cx={25} cy={7} r={3.4} />
+          <path d="M23.2 6.2 Q25 4.4 26.8 6.2" />
+        </g>
+      )}
+      {kind === "agility" && <path d="M21.6 4 L24.6 7 L21.6 10 M25.2 4 L28.2 7 L25.2 10" fill="none" stroke="#fff" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" />}
+      {kind === "magic" && <path d="M25 2.6 L26.1 5.9 L29.4 7 L26.1 8.1 L25 11.4 L23.9 8.1 L20.6 7 L23.9 5.9 Z" fill="#fff" />}
+      {kind === "stamina" && <path d="M26 2.4 L21.8 8 L24.8 8 L23 12.4 L28.4 6.4 L25.3 6.4 Z" fill="#fde047" stroke="#1c1917" strokeWidth="0.5" />}
+      {kind === "boost" && <path d="M22 9.6 L25 6.6 L28 9.6 M22 6.4 L25 3.4 L28 6.4" fill="none" stroke="#fff" strokeWidth={1.3} strokeLinecap="round" strokeLinejoin="round" />}
+      {kind === "cleanse" && <path d="M22.2 7.2 L24.3 9.4 L28 4.6" fill="none" stroke="#fff" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />}
     </g>
   );
 }
-
-function Wax() {
-  return (
-    <g>
-      <rect x="7" y="9" width="18" height="4" rx="1.5" fill="#e5e7eb" stroke="#6b7280" strokeWidth={0.6} />
-      <path d="M8 13 H24 V24 Q24 27 21 27 H11 Q8 27 8 24 Z" fill="rgba(226,232,240,0.35)" stroke="#94a3b8" strokeWidth={0.8} />
-      <path d="M10 22 Q12 16 16 18 Q20 15 22 21 Q22 25 16 25 Q10 25 10 22 Z" fill="#facc15" stroke="#ca8a04" strokeWidth={0.6} />
-      <path d="M13 20 Q15 18.5 17 19.5" fill="none" stroke="#fef9c3" strokeWidth={0.8} strokeLinecap="round" />
-    </g>
-  );
-}
-
-const SPECIAL_ICONS: Record<string, () => ReactElement> = {
-  vapePen: VapePen,
-  hash: Hash,
-  wax: Wax,
-};
 
 export function ItemIcon({ strainId, size = 24, className }: ItemIconProps) {
-  const Special = SPECIAL_ICONS[strainId];
-  const leafStyle = LEAF_STYLES[strainId] ?? LEAF_STYLES.indica;
+  const leafStyle = LEAF_STYLES[strainId] ?? LEAF_STYLES.ogKush;
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" className={className} aria-hidden>
-      {Special ? <Special /> : <Leaf style={leafStyle} />}
+      <Leaf style={leafStyle} />
+      <Badge kind={effectBadge(strainId)} />
     </svg>
   );
 }

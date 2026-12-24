@@ -36,11 +36,12 @@ export function AuthPanel({ backend, onAuthenticated, onShowPrivacy }: AuthPanel
     }
   };
 
-  const field = "w-full rounded-sm border border-stone-700 bg-stone-900/90 px-3 py-2.5 text-sm text-stone-100 outline-none placeholder:text-stone-500 focus:border-amber-500";
+  const field =
+    "font-serif w-full rounded-sm border border-stone-600/70 bg-stone-950/80 px-3 py-2.5 text-base text-stone-100 outline-none placeholder:text-stone-500 placeholder:italic focus:border-amber-400/80";
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <div className="grid grid-cols-2 border border-stone-800 bg-stone-900/80 p-1 text-sm font-bold tracking-widest uppercase">
+      <div className="font-display grid grid-cols-2 border border-stone-700/70 bg-stone-950/70 p-1 text-sm tracking-[0.18em] uppercase">
         {(["logIn", "signUp"] as const).map((m) => (
           <button
             key={m}
@@ -49,13 +50,23 @@ export function AuthPanel({ backend, onAuthenticated, onShowPrivacy }: AuthPanel
               setMode(m);
               setError(null);
             }}
-            className={`px-3 py-1.5 transition-colors ${mode === m ? "bg-amber-500 text-stone-950" : "text-stone-400 hover:text-stone-200"}`}
+            className={`px-3 py-1.5 transition-colors ${mode === m ? "bg-amber-900/70 text-amber-100 shadow-[inset_0_0_0_1px_rgba(251,191,36,0.5)]" : "text-stone-400 hover:text-stone-200"}`}
           >
             {m === "logIn" ? "Log in" : "Sign up"}
           </button>
         ))}
       </div>
-      <input className={field} placeholder="Username" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} />
+      {/* No autocorrect or auto-capitals: a phone keyboard "fixing" the name meant logging in as someone else. */}
+      <input
+        className={field}
+        placeholder="Username"
+        autoComplete="username"
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
+        value={username}
+        onChange={(e) => setUsername(e.target.value)}
+      />
       <input
         className={field}
         type="password"
@@ -77,10 +88,11 @@ export function AuthPanel({ backend, onAuthenticated, onShowPrivacy }: AuthPanel
         </>
       )}
       {error && <p className="text-sm text-rose-400">{error}</p>}
+      {backend.kind === "local" && <p className="text-[11px] text-stone-500">Your account and progress are saved in this browser on this device only.</p>}
       <button
         type="submit"
         disabled={busy || !username || !password}
-        className="mt-1 bg-amber-500 px-4 py-2.5 text-sm font-black tracking-[0.2em] text-stone-950 uppercase transition-colors hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+        className="font-display mt-1 border border-amber-300/60 bg-linear-to-b from-amber-600 to-amber-800 px-4 py-2.5 text-sm font-bold tracking-[0.25em] text-amber-50 uppercase shadow-[0_4px_14px_rgba(0,0,0,0.5)] transition-colors hover:from-amber-500 hover:to-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {busy ? "One moment…" : mode === "logIn" ? "Log in" : "Create account"}
       </button>

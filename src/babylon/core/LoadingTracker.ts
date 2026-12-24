@@ -11,6 +11,8 @@ import type { ISceneLoaderProgressEvent, Scene } from "@babylonjs/core";
 const FILES_WEIGHT = 0.85;
 /** The load counts as done only after nothing new has started for this long (loads start over the first frames). */
 const SETTLE_MS = 400;
+/** Once every file is in, how long to wait for the scene itself (shaders, lighting) before starting anyway. */
+const SCENE_READY_GRACE_MS = 8000;
 /** The time-left estimate goes by the progress made over the last ESTIMATE_WINDOW_MS, once there's ESTIMATE_MIN_MS of it. */
 const ESTIMATE_WINDOW_MS = 5000;
 const ESTIMATE_MIN_MS = 3000;
@@ -60,7 +62,7 @@ export class LoadingTracker {
     });
     promise.then(
       () => (file.done = true),
-      () => (file.done = true) // a failed file isn't waited on (its loader handles the failure)
+      () => (file.done = true), // a failed file isn't waited on (its loader handles the failure)
     );
     return promise;
   }
@@ -80,14 +82,23 @@ export class LoadingTracker {
     return { fraction: this.best, secondsLeft };
   }
 
-  /** Calls `done` once every tracked file has arrived and the scene is ready — or after `maxWaitMs` regardless. */
+  /**
+   * Calls `done` once every tracked file has arrived and the scene is ready
+   * — or, once the files are in, after SCENE_READY_GRACE_MS more even if the
+   * scene still isn't (a lighting map that won't decode shouldn't hold the
+   * game back) — or after `maxWaitMs` regardless.
+   */
   whenDone(done: () => void, maxWaitMs: number) {
     const startedAt = performance.now();
+    let filesInAt: number | null = null;
     const check = () => {
       if (this.scene.isDisposed) return;
       const now = performance.now();
-      const allFiles = this.files.every((f) => f.done);
-      if ((allFiles && now - this.lastStartedAt > SETTLE_MS && this.isSceneReady()) || now - startedAt > maxWaitMs) {
+      const allFiles = this.files.every((f) => f.done) && now - this.lastStartedAt > SETTLE_MS;
+      if (allFiles) filesInAt ??= now;
+      else filesInAt = null;
+      const sceneSettled = this.isSceneReady() || (filesInAt !== null && now - filesInAt > SCENE_READY_GRACE_MS);
+      if ((allFiles && sceneSettled) || now - startedAt > maxWaitMs) {
         this.finished = true;
         this.best = 1;
         done();

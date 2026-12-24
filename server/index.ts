@@ -27,18 +27,11 @@ import {
   type SaveWriteResponse,
 } from "../shared/api.ts";
 import { MAX_SAVE_BYTES, migrateSave } from "../shared/save.ts";
-import {
-  burnPasswordCheck,
-  hashPassword,
-  hashToken,
-  newSessionToken,
-  newUserId,
-  passwordMatches,
-  startSessionCleanup,
-  toPublicUser,
-  userForToken,
-} from "./auth.ts";
+import { burnPasswordCheck, hashPassword, hashToken, newSessionToken, newUserId, passwordMatches, startSessionCleanup, toPublicUser, userForToken } from "./auth.ts";
 import { RateLimiter } from "./rateLimit.ts";
+import { handleSocial, queryOf, SocialError } from "./social.ts";
+import { attachRealtime } from "./realtime.ts";
+import { NET_ROUTES } from "../shared/net.ts";
 import { deleteSession, deleteUserAndData, findUserByName, insertSession, insertUser, readSave, writeSave } from "./store.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -54,6 +47,8 @@ const failedLoginsPerUser = new RateLimiter(5, 15 * 60_000); // 5 wrong password
 const signUpsPerIp = new RateLimiter(5, 60 * 60_000); // 5 new accounts / hour / IP
 const savesPerUser = new RateLimiter(30, 60_000); // 30 saves / min / account
 const requestsPerIp = new RateLimiter(300, 60_000); // overall ceiling
+const socialPerUser = new RateLimiter(120, 60_000); // friends, search, leaderboards: 120 / min / account
+const searchesPerUser = new RateLimiter(30, 60_000); // name searches: 30 / min / account
 
 class HttpError extends Error {
   status: number;
@@ -66,7 +61,11 @@ class HttpError extends Error {
 }
 
 function clientIp(req: IncomingMessage): string {
-  const forwarded = TRUST_PROXY ? String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() : "";
+  const forwarded = TRUST_PROXY
+    ? String(req.headers["x-forwarded-for"] ?? "")
+        .split(",")[0]
+        .trim()
+    : "";
   return forwarded || req.socket.remoteAddress || "unknown";
 }
 
@@ -222,6 +221,21 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     return send(res, 200, { ok: true } satisfies OkResponse);
   }
 
+  // Friends, profiles and leaderboards (server/social.ts).
+  const social = Object.values(NET_ROUTES) as string[];
+  if (social.includes(route) && route !== NET_ROUTES.socket) {
+    const { user } = requireUser(req);
+    limit(socialPerUser, user.id);
+    if (route === NET_ROUTES.search) limit(searchesPerUser, user.id);
+    const body = method === "POST" ? await readJson<Record<string, unknown>>(req, AUTH_BODY_LIMIT) : null;
+    try {
+      return send(res, 200, handleSocial(route, method, user, queryOf(req), body));
+    } catch (err) {
+      if (err instanceof SocialError) throw new HttpError(err.status, err.message);
+      throw err;
+    }
+  }
+
   throw new HttpError(404, "Not found.");
 }
 
@@ -261,4 +275,5 @@ server.on("error", (err: NodeJS.ErrnoException) => {
 });
 
 startSessionCleanup();
+attachRealtime(server, ALLOWED_ORIGINS, PRODUCTION, isHttps);
 server.listen(PORT, () => console.log(`Legend of Zaza backend on http://localhost:${PORT}${API_PREFIX}${PRODUCTION ? " (production)" : ""}`));
